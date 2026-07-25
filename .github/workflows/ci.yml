@@ -28,7 +28,9 @@ jobs:
   fleet:
     uses: jkeywo/vellum/.github/workflows/fleet-ci.yml@ece24ad86fa384d12279105f94f089da180f9d89
     with:
-      # Bevy's audio/input need these to build on ubuntu; the wasm job shares
-      # them for host-compiled build scripts.
-      apt-packages: libasound2-dev libudev-dev
+      # Bevy's audio/input need alsa/udev on ubuntu, and winit's Wayland
+      # backend needs wayland/xkbcommon (wayland-sys pkg-configs
+      # wayland-client at build time). The wasm job shares them for
+      # host-compiled build scripts.
+      apt-packages: libasound2-dev libudev-dev libwayland-dev libxkbcommon-dev
       wasm-mode: trunk
