@@ -29,3 +29,6 @@ raw
 # Local vellum override — NEVER committed: a leaked override builds CI
 # against whatever happened to be on disk instead of the pinned rev.
 .cargo/config.toml
+
+# Trunk build output — CI builds it
+dist/

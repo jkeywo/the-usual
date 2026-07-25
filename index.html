@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>The Usual</title>
+    <link data-trunk rel="rust" href="crates/village_game/Cargo.toml" data-bin="village_game" data-wasm-opt="s" />
+    <!-- Client media (sprites, fonts, audio). Authored content is embedded in
+         the wasm build, so only assets/client ships. -->
+    <link data-trunk rel="copy-dir" href="assets/client" data-target-path="assets/client" />
+    <style>
+      html,
+      body {
+        margin: 0;
+        height: 100%;
+        background: #0b0f1a;
+        overflow: hidden;
+      }
+      canvas {
+        display: block;
+        outline: none;
+      }
+      #loading {
+        position: fixed;
+        inset: 0;
+        display: grid;
+        place-items: center;
+        color: #cfe3ff;
+        font-family: system-ui, -apple-system, Segoe UI, sans-serif;
+        font-size: 18px;
+        letter-spacing: 0.02em;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="loading">Loading The Usual…</div>
+    <!-- Bevy creates and appends its own canvas, so no <canvas> element is
+         needed here. Trunk injects the init script; startup failures surface
+         as unhandled rejections, and success as the canvas attaching. -->
+    <script>
+      window.addEventListener('unhandledrejection', (event) => {
+        const loading = document.getElementById('loading');
+        if (loading) loading.textContent = 'Failed to start: ' + event.reason;
+      });
+      const obs = new MutationObserver(() => {
+        if (document.querySelector('canvas')) {
+          document.getElementById('loading')?.remove();
+          obs.disconnect();
+        }
+      });
+      obs.observe(document.body, { childList: true, subtree: true });
+    </script>
+  </body>
+</html>

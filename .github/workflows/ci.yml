@@ -1,20 +1,36 @@
+# Fleet CI caller — the workflow itself lives in vellum, pinned to a rev like
+# every other vellum dependency; a bump PR moves this rev together with the
+# pyproject pin. Jobs: pasm validate + scan (gates), fmt / clippy -D warnings /
+# tests, Trunk web build, Pages deploy on main pushes.
+#
+# Runner note: this repo's CI previously ran on windows-latest; it now runs on
+# the fleet default (ubuntu-latest), which is also what builds and deploys the
+# web client. Anything Windows-specific belongs in a local check, not here.
 name: CI
 
 on:
   push:
+    branches: [main]
   pull_request:
 
+# The deploy job inside fleet-ci needs pages + id-token; a called workflow can
+# only narrow what the caller grants.
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
-  check:
-    runs-on: windows-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@1.95.0
-        with:
-          components: rustfmt, clippy
-      - uses: astral-sh/setup-uv@v6
-      - run: uv sync --group dev
-      - run: uv run pasm validate
-      - run: cargo fmt --all --check
-      - run: cargo clippy --workspace --all-targets -- -D warnings
-      - run: cargo test --workspace
+  fleet:
+    uses: jkeywo/vellum/.github/workflows/fleet-ci.yml@ece24ad86fa384d12279105f94f089da180f9d89
+    with:
+      # Bevy's audio/input need alsa/udev on ubuntu, and winit's Wayland
+      # backend needs wayland/xkbcommon (wayland-sys pkg-configs
+      # wayland-client at build time). The wasm job shares them for
+      # host-compiled build scripts.
+      apt-packages: libasound2-dev libudev-dev libwayland-dev libxkbcommon-dev
+      wasm-mode: trunk
