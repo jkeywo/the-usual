@@ -126,13 +126,6 @@ pub(crate) struct NeedState {
     pub(crate) urgent_at: u8,
 }
 
-#[derive(Clone, Debug, serde::Deserialize, serde::Serialize)]
-pub(crate) struct NeedPlan {
-    pub(crate) object: DefinitionId,
-    pub(crate) affordance: DefinitionId,
-    pub(crate) priority: i32,
-}
-
 #[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Deserialize, serde::Serialize)]
 pub(crate) enum PlayerTaskState {
     Queued,

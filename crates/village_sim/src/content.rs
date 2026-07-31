@@ -124,6 +124,95 @@ impl NeedKind {
     }
 }
 
+/// One point on an authored utility curve.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct CurvePoint {
+    pub input: i32,
+    pub score: i32,
+}
+
+/// A piecewise-linear map from an intention's input to a score, in integers
+/// throughout. Curves rather than weights, because most appetites are
+/// ignorable until quite suddenly they are not.
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+pub struct UtilityCurve {
+    pub points: Vec<CurvePoint>,
+}
+
+impl UtilityCurve {
+    /// The score for an input, interpolated between the authored points and
+    /// clamped to the ends. Integer arithmetic: the division truncates, which
+    /// is a deterministic answer on every machine.
+    #[must_use]
+    pub fn score(&self, input: i32) -> i32 {
+        let Some(first) = self.points.first() else {
+            return 0;
+        };
+        if input <= first.input {
+            return first.score;
+        }
+        for pair in self.points.windows(2) {
+            let (left, right) = (pair[0], pair[1]);
+            if input <= right.input {
+                let span = right.input - left.input;
+                if span <= 0 {
+                    return right.score;
+                }
+                let travelled = input - left.input;
+                return left.score + (right.score - left.score) * travelled / span;
+            }
+        }
+        self.points.last().map_or(0, |point| point.score)
+    }
+}
+
+/// What an intention's score is read from.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub enum IntentionSource {
+    /// How pressing one of the six needs is.
+    Need(NeedKind),
+    /// Minutes until an accepted commitment's hour; negative once it has
+    /// passed, so a curve can make lateness more pressing than anticipation.
+    CommitmentDue,
+}
+
+/// A reason to adjust an intention's score, applied on top of its curve.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub enum ModifierCondition {
+    /// Somebody else who accepted the same commitment is disapproved of.
+    AnotherAttendeeIsDisapprovedOf,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct IntentionModifier {
+    pub when: ModifierCondition,
+    pub delta: i32,
+}
+
+/// One thing a person might want, and how badly.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct IntentionDefinition {
+    pub id: DefinitionId,
+    pub display_name: String,
+    pub source: IntentionSource,
+    pub curve: UtilityCurve,
+    /// Added to this intention's score while it is already the one being
+    /// pursued, so a resident is not pulled off something they have started by
+    /// a rival that is barely ahead.
+    #[serde(default)]
+    pub commitment_bonus: i32,
+    /// The conduct slot asked how to satisfy this. Resolution happens when the
+    /// intention is chosen, so a conduct can answer differently later.
+    pub conduct: DefinitionId,
+    #[serde(default)]
+    pub modifiers: Vec<IntentionModifier>,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct IntentionsAsset {
+    pub intentions: Vec<IntentionDefinition>,
+}
+
 /// All people definitions loaded for one scenario.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct PeopleAsset {
@@ -483,7 +572,25 @@ pub struct ObjectsAsset {
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct ConductAsset {
     pub id: DefinitionId,
+    /// Which layer of the stack this conduct sits in. A contextual conduct
+    /// answers before a persistent one, and a persistent before an intrinsic,
+    /// so being in the pub can change how somebody does a thing without
+    /// rewriting who they are.
+    #[serde(default)]
+    pub layer: ConductLayer,
     pub methods: Vec<ConductMethodDefinition>,
+}
+
+/// The three layers a conduct can occupy, answered outermost first.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
+pub enum ConductLayer {
+    /// Who somebody is. The fallback, and the only layer guaranteed present.
+    #[default]
+    Intrinsic,
+    /// Something they have taken on for a while.
+    Persistent,
+    /// Something true only where they presently are.
+    Contextual,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -496,9 +603,29 @@ pub struct ConductMethodDefinition {
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct PlanAsset {
     pub id: DefinitionId,
-    pub object: DefinitionId,
-    pub affordance: DefinitionId,
+    #[serde(default)]
     pub priority: i32,
+    /// Run in order. A step may be a primitive, another plan, or a semantic
+    /// call the conduct stack answers when it is reached.
+    pub steps: Vec<PlanStep>,
+}
+
+/// One step of an authored plan.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub enum PlanStep {
+    /// Use a named fixture. The resident approaches it first.
+    Use {
+        object: DefinitionId,
+        affordance: DefinitionId,
+    },
+    /// Stand somewhere.
+    GoTo { tile: TilePosition },
+    /// Expand into another plan. This is what lets a meal be authored as
+    /// gathering, cooking and eating rather than one opaque use.
+    Plan { plan: DefinitionId },
+    /// Ask the conduct stack how this person does a thing, resolved at the
+    /// moment the step runs rather than at load.
+    Conduct { slot: DefinitionId },
 }
 
 /// The content required to construct a scenario runner.
@@ -511,6 +638,7 @@ pub struct ScenarioContent {
     pub conducts: Vec<ConductAsset>,
     pub plans: Vec<PlanAsset>,
     pub social_outcomes: SocialOutcomesAsset,
+    pub intentions: IntentionsAsset,
 }
 
 impl ScenarioContent {
@@ -530,8 +658,11 @@ impl ScenarioContent {
             load_ron(content_root.join("plans/wash.ron"))?,
             load_ron(content_root.join("plans/warm_up.ron"))?,
             load_ron(content_root.join("plans/sit_down.ron"))?,
+            load_ron(content_root.join("plans/attend_the_quiz.ron"))?,
+            load_ron(content_root.join("plans/have_a_drink.ron"))?,
         ];
         let social_outcomes = load_ron(content_root.join("social/outcomes.ron"))?;
+        let intentions = load_ron(content_root.join("intentions/cottage.ron"))?;
         Ok(Self {
             scenario,
             people,
@@ -540,6 +671,7 @@ impl ScenarioContent {
             conducts,
             plans,
             social_outcomes,
+            intentions,
         })
     }
 
@@ -568,8 +700,11 @@ impl ScenarioContent {
                 embedded!("plans/wash.ron"),
                 embedded!("plans/warm_up.ron"),
                 embedded!("plans/sit_down.ron"),
+                embedded!("plans/attend_the_quiz.ron"),
+                embedded!("plans/have_a_drink.ron"),
             ],
             social_outcomes: embedded!("social/outcomes.ron"),
+            intentions: embedded!("intentions/cottage.ron"),
         })
     }
 }
@@ -663,10 +798,13 @@ pub enum ContentError {
         person: DefinitionId,
         conduct: DefinitionId,
     },
-    #[error("person {person:?} needs {need:?}, but no conduct method answers it")]
-    NoPlanAnswersNeed {
+    #[error(
+        "person {person:?} can hold intention {intention:?}, but no conduct of theirs answers {slot:?}"
+    )]
+    NoConductAnswersIntention {
         person: DefinitionId,
-        need: NeedKind,
+        intention: DefinitionId,
+        slot: DefinitionId,
     },
     #[error("conduct {conduct:?} references missing plan {plan:?}")]
     MissingNeedPlan {

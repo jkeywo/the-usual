@@ -1,0 +1,123 @@
+// Everything a newcomer might want, scored against everything else.
+//
+// A curve maps the intention's input to a score. Curves rather than weights
+// because most appetites are ignorable until quite suddenly they are not — a
+// bladder at 40 is nothing and at 90 is the only thing in the world. Each need
+// therefore holds at nothing until its threshold: without that flat band every
+// resident is faintly pulled towards everything from the first tick, which is
+// not the same thing as being content.
+//
+// The commitment sits on the same table. Its input is minutes until the quiz,
+// so it climbs as the hour approaches and stays high once it has passed; that
+// is what replaced a precedence rule which simply outranked appetite.
+(
+    intentions: [
+        (
+            id: "intention.relieve_yourself",
+            display_name: "Use toilet",
+            source: Need(Toilet),
+            conduct: "conduct.use_toilet",
+            commitment_bonus: 15,
+            curve: (points: [
+                (input: 0, score: 0),
+                (input: 49, score: 0),
+                (input: 50, score: 10),
+                (input: 65, score: 40),
+                (input: 80, score: 140),
+                (input: 100, score: 400),
+            ]),
+        ),
+        (
+            id: "intention.eat",
+            display_name: "Find something to eat",
+            source: Need(Hunger),
+            conduct: "conduct.eat",
+            commitment_bonus: 15,
+            curve: (points: [
+                (input: 0, score: 0),
+                (input: 59, score: 0),
+                (input: 60, score: 10),
+                (input: 75, score: 45),
+                (input: 90, score: 120),
+                (input: 100, score: 200),
+            ]),
+        ),
+        (
+            id: "intention.rest",
+            display_name: "Get some rest",
+            source: Need(Energy),
+            conduct: "conduct.rest",
+            commitment_bonus: 15,
+            curve: (points: [
+                (input: 0, score: 0),
+                (input: 69, score: 0),
+                (input: 70, score: 10),
+                (input: 85, score: 60),
+                (input: 100, score: 160),
+            ]),
+        ),
+        (
+            id: "intention.wash",
+            display_name: "Get clean",
+            source: Need(Hygiene),
+            conduct: "conduct.wash",
+            commitment_bonus: 15,
+            curve: (points: [
+                (input: 0, score: 0),
+                (input: 64, score: 0),
+                (input: 65, score: 8),
+                (input: 80, score: 35),
+                (input: 100, score: 90),
+            ]),
+        ),
+        (
+            id: "intention.warm_up",
+            display_name: "Warm up",
+            source: Need(Warmth),
+            conduct: "conduct.warm_up",
+            commitment_bonus: 15,
+            curve: (points: [
+                (input: 0, score: 0),
+                (input: 59, score: 0),
+                (input: 60, score: 8),
+                (input: 78, score: 40),
+                (input: 100, score: 100),
+            ]),
+        ),
+        (
+            id: "intention.sit_down",
+            display_name: "Sit down",
+            source: Need(Comfort),
+            conduct: "conduct.sit_down",
+            commitment_bonus: 15,
+            curve: (points: [
+                (input: 0, score: 0),
+                (input: 54, score: 0),
+                (input: 55, score: 6),
+                (input: 75, score: 30),
+                (input: 100, score: 70),
+            ]),
+        ),
+        // Anticipation, then lateness. Worth more than an ordinary appetite
+        // near the hour, but never worth more than a desperate one.
+        (
+            id: "intention.attend_the_quiz",
+            display_name: "Get to the quiz",
+            source: CommitmentDue,
+            conduct: "conduct.attend",
+            commitment_bonus: 20,
+            curve: (points: [
+                (input: -120, score: 150),
+                (input: 0, score: 150),
+                (input: 30, score: 90),
+                (input: 120, score: 0),
+            ]),
+            modifiers: [
+                // Going is less appealing if somebody you think poorly of will
+                // be there. This replaced a special case buried in the choice
+                // of which tile to stand on.
+                (when: AnotherAttendeeIsDisapprovedOf, delta: -60),
+            ],
+        ),
+    ],
+)

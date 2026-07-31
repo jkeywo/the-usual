@@ -63,8 +63,9 @@ pub struct CottageSave {
     pub(crate) use_requests: Vec<UseRequest>,
     pub(crate) active_object_uses: BTreeMap<SimId, ActiveObjectUse>,
     pub(crate) needs: Vec<(SimId, NeedKind, NeedState)>,
-    pub(crate) need_plans: Vec<(SimId, NeedKind, NeedPlan)>,
-    pub(crate) intentions: BTreeMap<SimId, NeedKind>,
+    /// The plan each resident is working through, frames and all, so a save
+    /// taken mid-errand resumes the errand rather than restarting it.
+    pub(crate) active_plans: BTreeMap<SimId, ActivePlan>,
     pub(crate) urgent_intentions: BTreeSet<SimId>,
 
     pub(crate) player_tasks: BTreeMap<PlayerTaskId, PlayerTaskState>,
@@ -181,12 +182,7 @@ impl Simulation {
                 .iter()
                 .map(|((resident, kind), state)| (*resident, *kind, state.clone()))
                 .collect(),
-            need_plans: self
-                .need_plans
-                .iter()
-                .map(|((resident, kind), plan)| (*resident, *kind, plan.clone()))
-                .collect(),
-            intentions: self.intentions.clone(),
+            active_plans: self.active_plans.clone(),
             urgent_intentions: self.urgent_intentions.clone(),
             player_tasks: self.player_tasks.clone(),
             player_task_queue: self
@@ -281,12 +277,7 @@ impl Simulation {
             .into_iter()
             .map(|(resident, kind, state)| ((resident, kind), state))
             .collect();
-        simulation.need_plans = save
-            .need_plans
-            .into_iter()
-            .map(|(resident, kind, plan)| ((resident, kind), plan))
-            .collect();
-        simulation.intentions = save.intentions;
+        simulation.active_plans = save.active_plans;
         simulation.urgent_intentions = save.urgent_intentions;
         simulation.player_tasks = save.player_tasks;
         simulation.player_task_queue = save

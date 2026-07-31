@@ -5,6 +5,7 @@
 //! advances an explicit fixed tick. Later slices add movement and actions to
 //! the same scheduling contract.
 
+mod autonomy;
 mod command;
 mod content;
 mod draw;
@@ -15,6 +16,7 @@ mod sim;
 mod time;
 mod world;
 
+pub(crate) use autonomy::*;
 pub use command::*;
 pub use content::*;
 pub(crate) use draw::*;

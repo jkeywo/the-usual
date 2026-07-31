@@ -477,7 +477,7 @@ fn resident_card_uses_only_projected_authoritative_status() {
         household: true,
         private: Some(HouseholdPrivateSnapshot {
             needs: vec![(NeedKind::Toilet, 50)],
-            autonomous_intention: Some(NeedKind::Toilet),
+            autonomous_intention: Some("Use toilet".to_owned()),
             player_tasks: vec![
                 ClientPlayerTaskSnapshot {
                     id: PlayerTaskId(7),

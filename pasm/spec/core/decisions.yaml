@@ -344,6 +344,30 @@ entities:
       summary: A trait that changes how fast someone forgets is authored as an integer numerator and denominator, and decay is computed in integer arithmetic. Floating point would make the rate at which a village grudge fades depend on the machine it faded on, and that rate is carried in a save — a difference of one ulp is a save that reloads into a subtly different evening. The fleet reaches the same conclusion elsewhere, which is why vellum's scripting is configured without floats at all.
       references: [personal-traits, episodic-memory, active-plan-save-load]
 
+  - decision: one-scored-set-of-intentions
+    core:
+      status: accepted
+      confidence: confirmed
+      title: Everything an Agent Might Want Competes on One Table
+      summary: "Bodily needs, accepted commitments and social pressure are all intentions, scored against each other every tick rather than living in separate systems with precedence rules between them. Two such rules had already accumulated — a commitment that outranked ordinary appetite, and a belief consulted only when choosing where to stand at an event — and each was a sign of the same missing thing. Under one table, going to the quiz is attractive because its hour is near and less attractive because somebody you think poorly of will be there, and neither fact needs its own branch in the engine."
+      references: [agent-autonomy, bodily-needs, first-friday-invitation, emergent-labels]
+
+  - decision: authored-integer-utility-curves
+    core:
+      status: accepted
+      confidence: confirmed
+      title: Urgency Is an Authored Curve, in Integers
+      summary: "An intention scores through an authored piecewise-linear curve from its input — how pressing a need is, how many minutes until an event — to a score, with additive authored modifiers on top. Curves rather than weights, because most appetites are ignorable until quite suddenly they are not, and a single multiplier cannot say that. Integers throughout, for the same reason trait weights are integers: a score decides what somebody does, that decision rides in a save, and a float would make the evening depend on the machine it was played on."
+      references: [agent-autonomy, traits-weight-forgetting-in-integers, active-plan-save-load]
+
+  - decision: plans-decompose-and-call-conducts
+    core:
+      status: accepted
+      confidence: confirmed
+      title: A Plan May Expand, and May Ask How
+      summary: "A plan step is a primitive, a nested plan, or a semantic call answered by the conduct stack at the moment it runs. Decomposition is what lets a meal be authored as gathering, cooking and eating rather than as one opaque use, and the semantic call is what lets a conduct answer how this particular person does that. Resolving the call late rather than at load is the point: it is what allows a contextual conduct to change the answer without rewriting the plan that asked."
+      references: [plan-library, conduct-resolution, agent-autonomy]
+
   - decision: an-affordance-names-the-need-it-answers
     core:
       status: accepted

@@ -1,0 +1,10 @@
+// Going to the quiz is a journey and then an evening, which is why it is
+// authored as steps rather than as one opaque arrival.
+(
+    id: "plan.attend_the_quiz",
+    priority: 0,
+    steps: [
+        GoTo(tile: (place: 2, x: 8, y: 6)),
+        Conduct(slot: "conduct.have_a_drink"),
+    ],
+)

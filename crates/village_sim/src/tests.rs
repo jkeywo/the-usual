@@ -294,7 +294,9 @@ fn the_invitation_commits_the_household_and_they_attend_after_it_starts() {
     );
 
     // Advance to and past 19:00; the committed resident travels to the pub.
+    // Appetite is held down so the subject stays the commitment.
     for _ in 0..220 {
+        hold_needs_at_bay(&mut simulation, attendee);
         simulation.advance_tick();
         if simulation
             .event_ledger()
@@ -304,15 +306,16 @@ fn the_invitation_commits_the_household_and_they_attend_after_it_starts() {
             break;
         }
     }
-    // Mara is the second of the household, so she takes the venue tile offset
-    // by one. Reaching it means crossing the cottage, the front door, the
-    // lane, and the pub door under ordinary navigation.
-    let venue = TilePosition {
-        place: 2,
-        x: 9,
-        y: 6,
-    };
-    assert_eq!(simulation.resident_position(attendee), Some(venue));
+    // Reaching the quiz means crossing the cottage, the front door, the lane
+    // and the pub door under ordinary navigation. The plan does not stop at
+    // the threshold either: it goes on to the bar, which is why this asserts
+    // she is in the King's Head rather than standing on one particular tile.
+    assert_eq!(
+        simulation
+            .resident_position(attendee)
+            .map(|tile| tile.place),
+        Some(2)
+    );
     assert!(
         simulation
             .event_ledger()
@@ -357,6 +360,7 @@ fn a_player_order_takes_precedence_over_the_quiz_commitment() {
     // The commitment activates at 19:00 but yields to the player order, so
     // the resident goes where the player sent them.
     for _ in 0..40 {
+        hold_needs_at_bay(&mut simulation, resident);
         simulation.advance_tick();
         if simulation.resident_position(resident) == Some(elsewhere) {
             break;
@@ -512,6 +516,7 @@ fn a_resident_can_travel_from_the_cottage_to_the_kings_head_bar() {
     // than the single open field it replaced.
     assert!(simulation.begin_go_to(resident, at_the_bar));
     for _ in 0..120 {
+        hold_needs_at_bay(&mut simulation, resident);
         simulation.advance_tick();
         if simulation.resident_position(resident) == Some(at_the_bar) {
             break;
@@ -926,19 +931,54 @@ fn the_most_pressing_need_wins_and_then_keeps_its_resident() {
     simulation.set_need(resident, NeedKind::Hunger, 75);
     simulation.set_need(resident, NeedKind::Warmth, 40);
     simulation.advance_tick();
-    assert_eq!(simulation.intention(resident), Some(NeedKind::Hunger));
+    assert_eq!(
+        simulation.intention(resident),
+        Some(DefinitionId::new("intention.eat"))
+    );
 
-    // Cold overtakes hunger, but hunger holds its resident: reconsidering
-    // every tick would have them trading between the stove and the hearth
-    // while neither got answered.
-    simulation.set_need(resident, NeedKind::Warmth, 95);
+    // Cold now edges ahead of hunger on the raw curves, but hunger holds its
+    // resident: reconsidering from scratch every tick would have them trading
+    // between the stove and the hearth while neither got answered. The margin
+    // is deliberately narrow, because hysteresis is for near ties — a
+    // genuinely more pressing need is still meant to win.
+    simulation.set_need(resident, NeedKind::Warmth, 82);
     simulation.advance_tick();
-    assert_eq!(simulation.intention(resident), Some(NeedKind::Hunger));
+    assert_eq!(
+        simulation.intention(resident),
+        Some(DefinitionId::new("intention.eat"))
+    );
 
-    // Only once hunger falls past its retention threshold does the cold win.
+    // Only once hunger falls away does the cold take over.
     simulation.set_need(resident, NeedKind::Hunger, 10);
     simulation.advance_tick();
-    assert_eq!(simulation.intention(resident), Some(NeedKind::Warmth));
+    assert_eq!(
+        simulation.intention(resident),
+        Some(DefinitionId::new("intention.warm_up"))
+    );
+}
+
+#[test]
+fn a_far_more_pressing_need_still_overrides_what_somebody_started() {
+    let mut simulation = load_simulation();
+    let resident = SimId(2);
+    hold_needs_at_bay(&mut simulation, resident);
+
+    simulation.set_need(resident, NeedKind::Hunger, 75);
+    simulation.advance_tick();
+    assert_eq!(
+        simulation.intention(resident),
+        Some(DefinitionId::new("intention.eat"))
+    );
+
+    // Hysteresis holds a near tie, not a rout. A bladder at 95 is the only
+    // thing in the world, and no amount of already having started lunch
+    // should keep somebody at the stove.
+    simulation.set_need(resident, NeedKind::Toilet, 95);
+    simulation.advance_tick();
+    assert_eq!(
+        simulation.intention(resident),
+        Some(DefinitionId::new("intention.relieve_yourself"))
+    );
 }
 
 #[test]
@@ -973,22 +1013,22 @@ fn an_affordance_answers_the_need_it_declares() {
 }
 
 #[test]
-fn a_need_nobody_can_answer_is_refused_at_load() {
+fn an_intention_nobody_can_answer_is_refused_at_load() {
     let mut content = ScenarioContent::load_cottage_arrival(content_root()).expect("fixture loads");
-    // Strip the conduct method that answers hunger, leaving a person who
-    // wants something their conduct cannot deliver.
+    // Strip the conduct method that answers hunger, leaving a person who can
+    // want something their conduct cannot deliver.
     for conduct in &mut content.conducts {
         conduct
             .methods
-            .retain(|method| method.plan != DefinitionId::new("plan.make_a_meal"));
+            .retain(|method| method.slot != DefinitionId::new("conduct.eat"));
     }
 
+    // Conducts are resolved at runtime so context can change the answer, which
+    // would otherwise turn this into a resident who silently never acts. It is
+    // asked once at load instead, while there is somebody to tell.
     assert!(matches!(
         Simulation::from_content(content),
-        Err(ContentError::NoPlanAnswersNeed {
-            need: NeedKind::Hunger,
-            ..
-        })
+        Err(ContentError::NoConductAnswersIntention { .. })
     ));
 }
 
@@ -1947,7 +1987,7 @@ fn cottage_snapshot_exposes_authoritative_status_for_a_resident_card() {
             .map(|(_, value)| *value),
         Some(51)
     );
-    assert_eq!(resident.autonomous_intention, Some(NeedKind::Toilet));
+    assert_eq!(resident.autonomous_intention.as_deref(), Some("Use toilet"));
     assert!(resident.player_tasks.is_empty());
 
     let mut simulation = load_simulation();

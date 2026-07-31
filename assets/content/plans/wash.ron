@@ -1,6 +1,7 @@
 (
     id: "plan.wash",
-    object: "object.cottage_kitchen_sink",
-    affordance: "affordance.wash",
     priority: 0,
+    steps: [
+        Use(object: "object.cottage_kitchen_sink", affordance: "affordance.wash"),
+    ],
 )

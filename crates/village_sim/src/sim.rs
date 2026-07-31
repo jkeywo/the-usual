@@ -59,10 +59,14 @@ pub struct Simulation {
     pub(crate) active_object_uses: BTreeMap<SimId, ActiveObjectUse>,
     /// Every resident's needs, keyed by whose and which.
     pub(crate) needs: BTreeMap<(SimId, NeedKind), NeedState>,
-    /// How each resident answers each need, resolved from their conduct.
-    pub(crate) need_plans: BTreeMap<(SimId, NeedKind), NeedPlan>,
-    /// The one need currently driving each resident, if any.
-    pub(crate) intentions: BTreeMap<SimId, NeedKind>,
+    /// Everything anybody might want, scored afresh each tick.
+    pub(crate) intention_definitions: Vec<IntentionDefinition>,
+    pub(crate) plan_definitions: BTreeMap<DefinitionId, PlanAsset>,
+    pub(crate) conduct_definitions: BTreeMap<DefinitionId, ConductAsset>,
+    /// Which conducts each resident holds, outermost layer answering first.
+    pub(crate) conducts_of: BTreeMap<SimId, Vec<DefinitionId>>,
+    /// The plan each resident is presently working through.
+    pub(crate) active_plans: BTreeMap<SimId, ActivePlan>,
     /// Residents whose driving need has crossed its urgent threshold.
     pub(crate) urgent_intentions: BTreeSet<SimId>,
     pub(crate) player_command_inbox: Vec<PlayerCommand>,
@@ -157,8 +161,9 @@ pub struct ClientResidentSnapshot {
 pub struct HouseholdPrivateSnapshot {
     /// Every need this resident carries, with how pressing each is.
     pub needs: Vec<(NeedKind, u8)>,
-    /// The need currently driving them, if any.
-    pub autonomous_intention: Option<NeedKind>,
+    /// What they are presently trying to do, in the words the intention was
+    /// authored with.
+    pub autonomous_intention: Option<String>,
     /// The resident's ordered player task queue, head first. Each entry is
     /// individually cancellable by its stable id.
     pub player_tasks: Vec<ClientPlayerTaskSnapshot>,
@@ -290,16 +295,8 @@ impl Simulation {
             solid_tiles.insert(object.position);
         }
 
-        let conducts = content
-            .conducts
-            .into_iter()
-            .map(|conduct| (conduct.id.clone(), conduct))
-            .collect::<BTreeMap<_, _>>();
-        let plans = content
-            .plans
-            .into_iter()
-            .map(|plan| (plan.id.clone(), plan))
-            .collect::<BTreeMap<_, _>>();
+        let conducts_list = content.conducts.clone();
+        let plans_list = content.plans.clone();
 
         let mut simulation = Self {
             world: World::new(),
@@ -332,8 +329,11 @@ impl Simulation {
             use_requests: Vec::new(),
             active_object_uses: BTreeMap::new(),
             needs: BTreeMap::new(),
-            need_plans: BTreeMap::new(),
-            intentions: BTreeMap::new(),
+            intention_definitions: content.intentions.intentions,
+            plan_definitions: index_definitions(&plans_list, |plan| plan.id.clone()),
+            conduct_definitions: index_definitions(&conducts_list, |conduct| conduct.id.clone()),
+            conducts_of: BTreeMap::new(),
+            active_plans: BTreeMap::new(),
             urgent_intentions: BTreeSet::new(),
             player_command_inbox: Vec::new(),
             player_tasks: BTreeMap::new(),
@@ -378,11 +378,16 @@ impl Simulation {
                     position: placement.position,
                 });
             }
+            validate_conducts_answer_every_intention(
+                person,
+                &simulation.intention_definitions,
+                &simulation.conduct_definitions,
+                &simulation.plan_definitions,
+            )?;
             let sim_id = simulation.spawn_resident(person, placement.position);
-            // Every authored need becomes a scalar, and the resident's conduct
-            // is asked how they answer it. A need nobody can answer is a
-            // content error rather than a resident who wants something
-            // impossible.
+            // Every authored need becomes a scalar. How it is answered is
+            // resolved when the intention wins, not here, so a contextual
+            // conduct can change the answer later in the evening.
             for need in &person.needs {
                 simulation.needs.insert(
                     (sim_id, need.kind),
@@ -395,9 +400,6 @@ impl Simulation {
                         urgent_at: need.urgent_at,
                     },
                 );
-                let plan =
-                    resolve_need_plan(person, need.kind, &conducts, &plans, &simulation.objects)?;
-                simulation.need_plans.insert((sim_id, need.kind), plan);
             }
         }
 
@@ -419,6 +421,9 @@ impl Simulation {
         self.occupancy.insert(position, sim_id);
         if !person.traits.is_empty() {
             self.traits.insert(sim_id, person.traits.clone());
+        }
+        if !person.conducts.is_empty() {
+            self.conducts_of.insert(sim_id, person.conducts.clone());
         }
         if !person.household {
             self.outsiders.insert(sim_id);
@@ -558,7 +563,7 @@ impl Simulation {
                     household,
                     private: (household || omniscient).then(|| HouseholdPrivateSnapshot {
                         needs: self.needs_of(*id),
-                        autonomous_intention: self.intention(*id),
+                        autonomous_intention: self.intention_label(*id).map(str::to_owned),
                         player_tasks: self.client_player_tasks(*id),
                         recent_perception: self.moments.get(id).map(|moment| moment.perception),
                         attending_quiz: self.commitments.contains_key(id),
@@ -730,7 +735,11 @@ impl Simulation {
     /// the neighbour to talk to her, nor on a toilet someone else is using. In
     /// those cases the resident approaches an adjacent tile instead, chosen in
     /// a fixed order so the choice stays deterministic.
-    fn use_approach_tile(&self, resident: SimId, target: TilePosition) -> Option<TilePosition> {
+    pub(crate) fn use_approach_tile(
+        &self,
+        resident: SimId,
+        target: TilePosition,
+    ) -> Option<TilePosition> {
         let free = |tile: TilePosition| {
             self.is_walkable(tile)
                 && self
@@ -907,10 +916,12 @@ impl Simulation {
         true
     }
 
-    /// The need currently driving a resident, if any.
+    /// The intention currently driving a resident, if any.
     #[must_use]
-    pub fn intention(&self, resident: SimId) -> Option<NeedKind> {
-        self.intentions.get(&resident).copied()
+    pub fn intention(&self, resident: SimId) -> Option<DefinitionId> {
+        self.active_plans
+            .get(&resident)
+            .map(|plan| plan.intention.clone())
     }
 
     /// Consumes exactly one deterministic 250 ms simulation tick.
@@ -927,8 +938,8 @@ impl Simulation {
         self.fade_memories();
         self.settle_beliefs();
         self.update_needs();
-        self.choose_intentions();
-        self.pursue_commitments();
+        self.run_autonomy();
+        self.settle_arrivals();
         self.dispatch_player_queues();
         self.tick_go_to();
         self.tick_object_uses();
@@ -949,163 +960,10 @@ impl Simulation {
         }
     }
 
-    /// Picks the one need driving each resident and acts on it.
-    ///
-    /// The rule is deliberately small: whichever activated need is most
-    /// pressing wins, and once chosen it holds its resident until it falls
-    /// below its retention threshold. Reconsidering from scratch every tick
-    /// would let two nearly equal appetites trade somebody back and forth
-    /// while neither was ever satisfied. Genuine utility scoring belongs to
-    /// `agent-autonomy`; this stands in for it until then.
-    fn choose_intentions(&mut self) {
-        let residents = self
-            .needs
-            .keys()
-            .map(|(resident, _)| *resident)
-            .collect::<BTreeSet<_>>();
-        for resident in residents {
-            let held = self.intentions.get(&resident).copied();
-            // A held need keeps its resident while it stays above retention.
-            let retained = held.filter(|kind| {
-                self.needs
-                    .get(&(resident, *kind))
-                    .is_some_and(|need| need.value > need.retain_above)
-            });
-            let chosen = retained.or_else(|| self.most_pressing_need(resident));
-            let Some(kind) = chosen else {
-                self.intentions.remove(&resident);
-                self.urgent_intentions.remove(&resident);
-                continue;
-            };
-            self.intentions.insert(resident, kind);
-
-            let need = self
-                .needs
-                .get(&(resident, kind))
-                .expect("the chosen need belongs to this resident");
-            let (value, retain_above, urgent_at) = (need.value, need.retain_above, need.urgent_at);
-
-            // Escalate to, or relax from, the Urgent band using the same
-            // hysteresis the intention itself uses to remain selected.
-            if value >= urgent_at {
-                self.urgent_intentions.insert(resident);
-            } else if value <= retain_above {
-                self.urgent_intentions.remove(&resident);
-            }
-            let urgent = self.urgent_intentions.contains(&resident);
-
-            let Some(plan) = self.need_plans.get(&(resident, kind)).cloned() else {
-                continue;
-            };
-
-            if urgent {
-                // Urgent overrides the player queue: pause whatever player order
-                // holds the resident's slot (unless it is already this need's
-                // work), then drive the plan in the Urgent band. The paused
-                // order stays at its queue head and resumes on recovery.
-                if !self.resident_engaged_with(resident, &plan) {
-                    self.pause_player_head_for_urgent(resident);
-                }
-                self.drive_need_plan(resident, &plan, ActionBand::Urgent);
-                continue;
-            }
-
-            // Non-urgent autonomy never preempts: it yields entirely to any
-            // player queue, and to work already in flight for the resident.
-            // It also stands aside for a commitment whose hour has come —
-            // otherwise ordinary appetite takes the execution slot first every
-            // tick and an accepted invitation is never once kept.
-            if self.resident_has_player_queue(resident)
-                || self.has_due_commitment(resident)
-                || !self.resident_execution_slot_free(resident)
-            {
-                continue;
-            }
-            self.drive_need_plan(resident, &plan, ActionBand::Autonomous);
-        }
-    }
-
-    /// Whether the resident holds a commitment whose hour has arrived.
-    fn has_due_commitment(&self, resident: SimId) -> bool {
-        let now = self.time_of_day();
-        self.commitments
-            .get(&resident)
-            .is_some_and(|commitment| now >= commitment.active_from)
-    }
-
-    /// The resident's most pressing need that has crossed its activation
-    /// threshold, if any. Ties break on `NeedKind` order so the choice is
-    /// deterministic rather than dependent on map iteration.
-    fn most_pressing_need(&self, resident: SimId) -> Option<NeedKind> {
-        self.needs
-            .iter()
-            .filter(|((who, _), need)| *who == resident && need.value >= need.activate_at)
-            .max_by_key(|((_, kind), need)| (need.value, std::cmp::Reverse(*kind)))
-            .map(|((_, kind), _)| *kind)
-    }
-
-    /// Drives a need's plan in a given band: first physically reach the
-    /// fixture, then enter the ordinary claim/use path.
-    fn drive_need_plan(&mut self, resident: SimId, plan: &NeedPlan, band: ActionBand) {
-        let Some(target) = self.objects.get(&plan.object).map(|object| object.position) else {
-            return;
-        };
-        // Solid fixtures are used from beside them, exactly as a player order
-        // approaches them.
-        let Some(destination) = self.use_approach_tile(resident, target) else {
-            return;
-        };
-        if self.resident_position(resident) != Some(destination) {
-            if !self.go_to.contains_key(&resident) {
-                let _ = self.begin_go_to_banded(resident, destination, plan.priority, band, None);
-            }
-            return;
-        }
-        if self.active_object_uses.contains_key(&resident)
-            || self
-                .use_requests
-                .iter()
-                .any(|request| request.resident == resident)
-        {
-            return;
-        }
-        let _ = self.begin_use_object_banded(
-            resident,
-            &plan.object,
-            &plan.affordance,
-            plan.priority,
-            band,
-            None,
-        );
-    }
-
-    /// Whether the resident is already physically engaged with this plan —
-    /// walking to it, requesting it, or actively using it — so an urgent need
-    /// need not preempt anything.
-    fn resident_engaged_with(&self, resident: SimId, plan: &NeedPlan) -> bool {
-        let target = self.objects.get(&plan.object).map(|object| object.position);
-        if let Some(state) = self.go_to.get(&resident)
-            && Some(state.destination) == target
-        {
-            return true;
-        }
-        if let Some(active) = self.active_object_uses.get(&resident)
-            && active.object == plan.object
-            && active.affordance == plan.affordance
-        {
-            return true;
-        }
-        self.use_requests.iter().any(|request| {
-            request.resident == resident
-                && request.object == plan.object
-                && request.affordance == plan.affordance
-        })
-    }
-
     /// Releases whatever dispatched player order holds the resident's execution
     /// slot at its safe boundary and marks it Paused, leaving it at the queue
     /// head to resume once the urgent need is satisfied.
-    fn pause_player_head_for_urgent(&mut self, resident: SimId) {
+    pub(crate) fn pause_player_head_for_urgent(&mut self, resident: SimId) {
         if let Some(task) = self
             .go_to
             .get(&resident)
@@ -1143,13 +1001,13 @@ impl Simulation {
         }
     }
 
-    fn resident_has_player_queue(&self, resident: SimId) -> bool {
+    pub(crate) fn resident_has_player_queue(&self, resident: SimId) -> bool {
         self.player_task_queue
             .get(&resident)
             .is_some_and(|queue| !queue.is_empty())
     }
 
-    fn resident_execution_slot_free(&self, resident: SimId) -> bool {
+    pub(crate) fn resident_execution_slot_free(&self, resident: SimId) -> bool {
         !self.go_to.contains_key(&resident)
             && !self.active_object_uses.contains_key(&resident)
             && !self
@@ -1388,42 +1246,25 @@ impl Simulation {
     /// normal autonomous pursuit in the Autonomous band: it yields to any
     /// player queue and to an active bodily need, and simply travels to the
     /// venue otherwise, announcing arrival once.
-    fn pursue_commitments(&mut self) {
+    /// Notices a resident reaching the event they committed to. Getting there
+    /// is now the work of an ordinary scored intention and its plan; all that
+    /// remains here is recognising arrival and letting the commitment go.
+    fn settle_arrivals(&mut self) {
         let now = self.time_of_day();
-        let committed = self.commitments.keys().copied().collect::<Vec<_>>();
-        for resident in committed {
-            let commitment = *self
-                .commitments
-                .get(&resident)
-                .expect("resident was collected from commitments");
-            if now < commitment.active_from {
-                continue;
-            }
-            if self.resident_position(resident) == Some(commitment.destination) {
-                self.commitments.remove(&resident);
-                self.emit(WorldEventKind::QuizArrived { resident });
-                continue;
-            }
-            // A commitment yields to a player order and to an *urgent* need,
-            // but not to ordinary appetite. With six needs decaying at once
-            // somebody is nearly always peckish or chilly, and yielding to any
-            // of them meant an accepted invitation was never once kept.
-            // Weighing a promise against an appetite properly is what
-            // agent-autonomy is for; outranking the ordinary ones is the
-            // smallest thing that keeps a promise meaningful until then.
-            if self.resident_has_player_queue(resident)
-                || self.urgent_intentions.contains(&resident)
-                || !self.resident_execution_slot_free(resident)
-            {
-                continue;
-            }
-            let _ = self.begin_go_to_banded(
-                resident,
-                commitment.destination,
-                0,
-                ActionBand::Autonomous,
-                None,
-            );
+        let arrived = self
+            .commitments
+            .iter()
+            .filter(|(resident, commitment)| {
+                now >= commitment.active_from
+                    && self
+                        .resident_position(**resident)
+                        .is_some_and(|position| position.place == commitment.destination.place)
+            })
+            .map(|(resident, _)| *resident)
+            .collect::<Vec<_>>();
+        for resident in arrived {
+            self.commitments.remove(&resident);
+            self.emit(WorldEventKind::QuizArrived { resident });
         }
     }
 
@@ -2392,73 +2233,4 @@ impl Simulation {
     fn heuristic(&self, from: TilePosition, to: TilePosition) -> u32 {
         from.x.abs_diff(to.x) + from.y.abs_diff(to.y) + u32::from(from.place != to.place)
     }
-}
-
-/// Finds how a person's conduct answers one need.
-///
-/// Resolution is semantic rather than by name: each conduct method names a
-/// plan, each plan names an object and affordance, and an affordance declares
-/// the need it recovers. The highest-priority method whose affordance answers
-/// this need wins. Nothing here knows that a toilet serves the Toilet need —
-/// that lives in content, which is what lets the shop or the pub answer a need
-/// the moment somebody authors it.
-pub(crate) fn resolve_need_plan(
-    person: &PersonDefinition,
-    kind: NeedKind,
-    conducts: &BTreeMap<DefinitionId, ConductAsset>,
-    plans: &BTreeMap<DefinitionId, PlanAsset>,
-    objects: &BTreeMap<DefinitionId, SmartObjectDefinition>,
-) -> Result<NeedPlan, ContentError> {
-    let conduct_id = person
-        .conducts
-        .first()
-        .ok_or_else(|| ContentError::MissingConduct {
-            person: person.id.clone(),
-            conduct: DefinitionId::new("conduct.human"),
-        })?;
-    let conduct = conducts
-        .get(conduct_id)
-        .ok_or_else(|| ContentError::MissingConduct {
-            person: person.id.clone(),
-            conduct: conduct_id.clone(),
-        })?;
-
-    let mut methods = conduct.methods.iter().collect::<Vec<_>>();
-    methods.sort_by_key(|method| std::cmp::Reverse(method.priority));
-    for method in methods {
-        let plan = plans
-            .get(&method.plan)
-            .ok_or_else(|| ContentError::MissingNeedPlan {
-                conduct: conduct.id.clone(),
-                plan: method.plan.clone(),
-            })?;
-        let Some(object) = objects.get(&plan.object) else {
-            return Err(ContentError::InvalidNeedPlan {
-                plan: plan.id.clone(),
-            });
-        };
-        let Some(affordance) = object
-            .affordances
-            .iter()
-            .find(|affordance| affordance.id == plan.affordance)
-        else {
-            return Err(ContentError::InvalidNeedPlan {
-                plan: plan.id.clone(),
-            });
-        };
-        if affordance
-            .recovers
-            .is_some_and(|recovery| recovery.need == kind)
-        {
-            return Ok(NeedPlan {
-                object: plan.object.clone(),
-                affordance: plan.affordance.clone(),
-                priority: plan.priority + method.priority,
-            });
-        }
-    }
-    Err(ContentError::NoPlanAnswersNeed {
-        person: person.id.clone(),
-        need: kind,
-    })
 }

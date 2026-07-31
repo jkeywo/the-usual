@@ -1,0 +1,7 @@
+(
+    id: "plan.have_a_drink",
+    priority: 0,
+    steps: [
+        Use(object: "object.kings_head_bar", affordance: "affordance.order_drink"),
+    ],
+)

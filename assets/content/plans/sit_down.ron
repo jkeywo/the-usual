@@ -1,6 +1,7 @@
 (
     id: "plan.sit_down",
-    object: "object.cottage_sofa",
-    affordance: "affordance.sit_down",
     priority: 0,
+    steps: [
+        Use(object: "object.cottage_sofa", affordance: "affordance.sit_down"),
+    ],
 )

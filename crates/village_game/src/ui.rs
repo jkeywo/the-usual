@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use bevy::prelude::*;
 use village_sim::{
     ClientLabelSnapshot, ClientMemorySnapshot, ClientPerception, ClientPlayerTaskState,
-    CottageSnapshot, NeedKind, PlayerTaskId, RelationshipDimension, SimId, TimeOfDay, WorldEvent,
+    CottageSnapshot, PlayerTaskId, RelationshipDimension, SimId, TimeOfDay, WorldEvent,
     WorldEventKind,
 };
 
@@ -283,9 +283,7 @@ pub(crate) fn resident_status_text(resident: &village_sim::ClientResidentSnapsho
 ",
             )
     };
-    let intention = private
-        .autonomous_intention
-        .map_or("None", NeedKind::intention_label);
+    let intention = private.autonomous_intention.as_deref().unwrap_or("None");
     let tasks = if private.player_tasks.is_empty() {
         "Current tasks:\n- None".to_owned()
     } else {

@@ -75,27 +75,36 @@ entities:
 
   - component: agent-autonomy
     core:
-      status: proposed
+      status: implemented
       confidence: confirmed
       title: Autonomous Intentions and Plans
-      summary: Agents utility-score intentions with intention-owned hysteresis and execute persistent HTN-like plan trees made from namespaced fragments and primitive task state machines.
+      summary: "Agents score every intention they can hold — bodily needs and accepted commitments alike — against one another each tick through authored integer curves, with a bonus for whatever they already started so a near tie does not pull them off it. The winner's conduct slot is resolved and its plan executed as a stack of frames, so a step can expand into another plan or ask the conduct stack again. Player orders own a resident until their queue drains; an urgent need preempts and pauses the queue head instead. Preconditions, alternative decompositions and replanning on failure remain later work."
       references: [plan-library, conduct-resolution, player-command-boundary]
+    implementation:
+      status: declared
+      paths: [crates/village_sim/src/autonomy.rs, crates/village_sim/src/content.rs, assets/content/intentions/cottage.ron]
 
   - component: plan-library
     core:
-      status: proposed
+      status: implemented
       confidence: confirmed
       title: Namespaced Plan Library
-      summary: Typed RON plan fragments invoke registered predicates, scorers, primitives, and semantic conduct methods.
+      summary: "Plans are authored RON step lists. A step uses a fixture, walks somewhere, expands into another plan, or names a semantic conduct slot answered when the step runs. Expansion is bounded, because a plan that decomposes into itself is a content mistake and an unbounded one would hang a tick rather than report it. Registered predicates and scorers remain later work."
       references: [content-registry, conduct-resolution]
+    implementation:
+      status: declared
+      paths: [crates/village_sim/src/content.rs, crates/village_sim/src/autonomy.rs, assets/content/plans]
 
   - component: conduct-resolution
     core:
-      status: proposed
+      status: implemented
       confidence: confirmed
       title: Conduct Stack
-      summary: Intrinsic, persistent, and contextual conducts answer semantic methods by priority, explicit delegation, or failure; intentions remain responsible for why an agent acts.
+      summary: "A conduct sits in an intrinsic, persistent or contextual layer and answers semantic slots with plans. Contextual answers before persistent and persistent before intrinsic; within a layer the highest priority wins. Resolution happens when a step runs rather than at load, so where somebody is can change how they do a thing without rewriting the plan that asked. Because that defers the question, load-time validation asks once up front whether every intention a person can hold has an answer at all."
       references: [agent-autonomy, plan-library]
+    implementation:
+      status: declared
+      paths: [crates/village_sim/src/autonomy.rs, crates/village_sim/src/content.rs, assets/content/conducts/human.ron]
 
   - component: capability-arbitration
     core:
