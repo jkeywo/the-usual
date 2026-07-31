@@ -62,6 +62,17 @@ entities:
       status: declared
       paths: [crates/village_sim/src/time.rs, crates/village_sim/src/sim.rs, crates/village_game/src/ui.rs]
 
+  - component: bodily-needs
+    core:
+      status: implemented
+      confidence: confirmed
+      title: Six Things a Body Wants
+      summary: "Hunger, energy, toilet, hygiene, warmth and comfort are bounded scalars, each with its own authored decay, its own activation and retention thresholds, and its own recovery. A need is answered by an authored affordance that names the need it serves, so making the bed restful is a content change rather than a code one. Only one need drives a resident at a time: the most pressing activated one wins, and it holds its resident through the same hysteresis the toilet already used, so nobody oscillates between two nearly equal urges. That selection rule is deliberately the smallest thing that works — genuine utility curves weighed against everything else an agent wants belong to agent-autonomy."
+      references: [agent-autonomy, smart-objects, initial-needs-and-recipes]
+    implementation:
+      status: declared
+      paths: [crates/village_sim/src/content.rs, crates/village_sim/src/sim.rs, assets/content/people/newcomers.ron, assets/content/conducts/human.ron]
+
   - component: agent-autonomy
     core:
       status: proposed

@@ -344,6 +344,22 @@ entities:
       summary: A trait that changes how fast someone forgets is authored as an integer numerator and denominator, and decay is computed in integer arithmetic. Floating point would make the rate at which a village grudge fades depend on the machine it faded on, and that rate is carried in a save — a difference of one ulp is a save that reloads into a subtly different evening. The fleet reaches the same conclusion elsewhere, which is why vellum's scripting is configured without floats at all.
       references: [personal-traits, episodic-memory, active-plan-save-load]
 
+  - decision: an-affordance-names-the-need-it-answers
+    core:
+      status: accepted
+      confidence: confirmed
+      title: Recovery Is Authored on the Affordance
+      summary: An affordance declares which need it answers and by how much, so a bed becomes restful, a hearth warming and a stove filling by editing content rather than code. The simulation holds no table of which fixture serves which appetite. This is what stops the six needs arriving as six special cases in the way the toilet did, and it means the shop, the pub and any later building can serve needs the moment somebody authors them.
+      references: [bodily-needs, smart-objects, initial-needs-and-recipes]
+
+  - decision: one-need-drives-a-resident-at-a-time
+    core:
+      status: accepted
+      confidence: confirmed
+      title: The Most Pressing Need Wins, and Keeps Winning
+      summary: "A resident pursues one need at a time — the most pressing of those past their activation threshold — and keeps pursuing it until it falls below its retention threshold, rather than reconsidering every tick. Without the hysteresis two nearly equal appetites would trade the resident back and forth and nothing would ever be satisfied. This is a placeholder for scoring rather than scoring itself: agent-autonomy replaces it with utility curves that weigh a need against commitments, beliefs and everything else, at which point this rule goes away rather than being extended."
+      references: [bodily-needs, agent-autonomy, action-priority-bands]
+
   - decision: the-knowledge-boundary-is-structural
     core:
       status: accepted

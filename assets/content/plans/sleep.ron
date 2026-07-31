@@ -1,0 +1,6 @@
+(
+    id: "plan.sleep",
+    object: "object.cottage_bed",
+    affordance: "affordance.sleep",
+    priority: 0,
+)

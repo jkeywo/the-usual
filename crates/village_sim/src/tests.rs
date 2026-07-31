@@ -17,6 +17,16 @@ fn load_simulation_with_seed(seed: u64) -> Simulation {
     Simulation::from_content(content).expect("fixture resolves")
 }
 
+/// Holds every one of a resident's needs at nothing, so a test about
+/// something else is not derailed by somebody wandering off to eat. Needs are
+/// suppressed rather than removed, because removing them would also remove the
+/// conduct plans the rest of the simulation resolves against.
+fn hold_needs_at_bay(simulation: &mut Simulation, resident: SimId) {
+    for (kind, _) in simulation.needs_of(resident) {
+        simulation.set_need(resident, kind, 0);
+    }
+}
+
 /// Advances until a player order has walked its resident to the fixture and
 /// taken its slot. A use order is navigate-then-use, so the claim no longer
 /// lands on the tick after the command is ingested.
@@ -32,7 +42,7 @@ fn advance_until_slot_claimed(
     claimant: SimId,
 ) {
     for _ in 0..64 {
-        simulation.set_toilet_need(claimant, 0);
+        hold_needs_at_bay(simulation, claimant);
         simulation.advance_tick();
         if simulation.object_slot_claimant(object, slot) == Some(claimant) {
             return;
@@ -55,8 +65,11 @@ fn answer_the_door(simulation: &mut Simulation) {
     let (neighbour, talk) = neighbour_ids();
     let answerer = SimId(2); // Mara, who has no toilet need to divert her.
 
-    // Past 16:30, so Sylvia has set out for the doorstep.
+    // Past 16:30, so Sylvia has set out for the doorstep. Needs are held down
+    // throughout: this helper is about the invitation, not about whether
+    // somebody got hungry on the way to the door.
     for _ in 0..31 {
+        hold_needs_at_bay(simulation, answerer);
         simulation.advance_tick();
     }
     simulation.submit_player_command(PlayerCommand::QueueUseObject {
@@ -67,6 +80,7 @@ fn answer_the_door(simulation: &mut Simulation) {
         priority: 0,
     });
     for _ in 0..96 {
+        hold_needs_at_bay(simulation, answerer);
         simulation.advance_tick();
         if invitation_count(simulation) == 1 {
             return;
@@ -95,6 +109,7 @@ fn add_non_toilet_object(simulation: &mut Simulation) -> DefinitionId {
             affordances: vec![ObjectAffordanceDefinition {
                 id: DefinitionId::new("affordance.wash_hands"),
                 display_name: "Wash your hands".to_owned(),
+                recovers: None,
                 slot: DefinitionId::new("slot.use"),
                 capability: Capability::Hands,
                 duration_ticks: 1,
@@ -597,9 +612,10 @@ fn two_residents_travel_to_the_pub_and_contend_for_the_single_bar_slot() {
         x: 8,
         y: 7,
     };
-    // Keep the walk free of an autonomous toilet diversion so the test
-    // isolates pub travel and service contention.
-    assert!(simulation.set_toilet_need(first, 0));
+    // Keep the walk free of autonomous diversions so the test isolates pub
+    // travel and service contention.
+    hold_needs_at_bay(&mut simulation, first);
+    hold_needs_at_bay(&mut simulation, second);
 
     assert!(simulation.begin_go_to(first, near_first));
     assert!(simulation.begin_go_to(second, near_second));
@@ -615,7 +631,7 @@ fn two_residents_travel_to_the_pub_and_contend_for_the_single_bar_slot() {
     assert_eq!(simulation.resident_position(second), Some(near_second));
 
     // Both order at the one-slot bar; no slot is claimed before execution.
-    assert!(simulation.set_toilet_need(first, 0));
+    assert!(simulation.set_need(first, NeedKind::Toilet, 0));
     assert!(simulation.begin_use_object(first, &bar, &order, 1));
     assert!(simulation.begin_use_object(second, &bar, &order, 0));
     assert_eq!(simulation.object_slot_claimant(&bar, &serve), None);
@@ -677,7 +693,8 @@ fn taking_the_pargeter_seat_while_open_yields_distinct_perceptions_and_knowledge
     // Advance into the pub and past opening time (17:00), keeping the
     // participant's toilet need suppressed so the walk is not diverted.
     for _ in 0..120 {
-        simulation.set_toilet_need(participant, 0);
+        hold_needs_at_bay(&mut simulation, participant);
+        hold_needs_at_bay(&mut simulation, witness);
         simulation.advance_tick();
         let both_arrived = simulation.resident_position(participant) == Some(participant_tile)
             && simulation.resident_position(witness) == Some(witness_tile);
@@ -691,7 +708,7 @@ fn taking_the_pargeter_seat_while_open_yields_distinct_perceptions_and_knowledge
         Some(participant_tile)
     );
 
-    simulation.set_toilet_need(participant, 0);
+    simulation.set_need(participant, NeedKind::Toilet, 0);
     assert!(simulation.begin_use_object(participant, &seat, &take, 0));
     simulation.advance_tick();
 
@@ -743,7 +760,8 @@ fn stage_the_corner_seat_moment(simulation: &mut Simulation) -> (SimId, SimId) {
     assert!(simulation.begin_go_to(participant, participant_tile));
     assert!(simulation.begin_go_to(witness, witness_tile));
     for _ in 0..120 {
-        simulation.set_toilet_need(participant, 0);
+        hold_needs_at_bay(simulation, participant);
+        hold_needs_at_bay(simulation, witness);
         simulation.advance_tick();
         if simulation.resident_position(participant) == Some(participant_tile)
             && simulation.resident_position(witness) == Some(witness_tile)
@@ -895,6 +913,82 @@ fn a_corrupted_save_is_refused_rather_than_half_loaded() {
     assert!(matches!(
         vellum_save::decode::<CottageSave>(&damaged),
         Err(vellum_save::LoadError::Corrupt { .. })
+    ));
+}
+
+#[test]
+fn the_most_pressing_need_wins_and_then_keeps_its_resident() {
+    let mut simulation = load_simulation();
+    let resident = SimId(2);
+    hold_needs_at_bay(&mut simulation, resident);
+
+    // Hunger past its threshold, cold not quite.
+    simulation.set_need(resident, NeedKind::Hunger, 75);
+    simulation.set_need(resident, NeedKind::Warmth, 40);
+    simulation.advance_tick();
+    assert_eq!(simulation.intention(resident), Some(NeedKind::Hunger));
+
+    // Cold overtakes hunger, but hunger holds its resident: reconsidering
+    // every tick would have them trading between the stove and the hearth
+    // while neither got answered.
+    simulation.set_need(resident, NeedKind::Warmth, 95);
+    simulation.advance_tick();
+    assert_eq!(simulation.intention(resident), Some(NeedKind::Hunger));
+
+    // Only once hunger falls past its retention threshold does the cold win.
+    simulation.set_need(resident, NeedKind::Hunger, 10);
+    simulation.advance_tick();
+    assert_eq!(simulation.intention(resident), Some(NeedKind::Warmth));
+}
+
+#[test]
+fn an_affordance_answers_the_need_it_declares() {
+    let mut simulation = load_simulation();
+    let resident = SimId(2);
+    hold_needs_at_bay(&mut simulation, resident);
+    simulation.set_need(resident, NeedKind::Hygiene, 90);
+
+    // Nothing in the simulation knows a sink serves Hygiene; the affordance
+    // says so, and the conduct is resolved by that declaration.
+    for _ in 0..200 {
+        simulation.advance_tick();
+        if simulation.need(resident, NeedKind::Hygiene) == Some(10) {
+            break;
+        }
+    }
+    assert_eq!(
+        simulation.need(resident, NeedKind::Hygiene),
+        Some(10),
+        "washing should have answered the need it declares"
+    );
+    assert!(simulation.event_ledger().iter().any(|event| {
+        matches!(
+            event.kind,
+            WorldEventKind::NeedRecovered {
+                need: NeedKind::Hygiene,
+                ..
+            }
+        )
+    }));
+}
+
+#[test]
+fn a_need_nobody_can_answer_is_refused_at_load() {
+    let mut content = ScenarioContent::load_cottage_arrival(content_root()).expect("fixture loads");
+    // Strip the conduct method that answers hunger, leaving a person who
+    // wants something their conduct cannot deliver.
+    for conduct in &mut content.conducts {
+        conduct
+            .methods
+            .retain(|method| method.plan != DefinitionId::new("plan.make_a_meal"));
+    }
+
+    assert!(matches!(
+        Simulation::from_content(content),
+        Err(ContentError::NoPlanAnswersNeed {
+            need: NeedKind::Hunger,
+            ..
+        })
     ));
 }
 
@@ -1789,12 +1883,12 @@ fn autonomous_toilet_need_uses_human_plan_and_recovers_only_on_completion() {
     let mut simulation = load_simulation();
     let (toilet, affordance, slot) = toilet_ids();
 
-    assert!(simulation.set_toilet_need(SimId(1), 50));
-    assert_eq!(simulation.toilet_need(SimId(1)), Some(50));
+    assert!(simulation.set_need(SimId(1), NeedKind::Toilet, 50));
+    assert_eq!(simulation.need(SimId(1), NeedKind::Toilet), Some(50));
     simulation.advance_tick();
 
-    assert!(simulation.has_autonomous_toilet_intention(SimId(1)));
-    assert_eq!(simulation.toilet_need(SimId(1)), Some(51));
+    assert!(simulation.intention(SimId(1)).is_some());
+    assert_eq!(simulation.need(SimId(1), NeedKind::Toilet), Some(51));
     assert_eq!(
         simulation.resident_position(SimId(1)),
         Some(TilePosition {
@@ -1827,11 +1921,12 @@ fn autonomous_toilet_need_uses_human_plan_and_recovers_only_on_completion() {
     }));
 
     simulation.advance_tick();
-    assert_eq!(simulation.toilet_need(SimId(1)), Some(0));
+    assert_eq!(simulation.need(SimId(1), NeedKind::Toilet), Some(0));
     assert!(simulation.event_ledger().iter().any(|event| {
         event.kind
-            == WorldEventKind::ToiletNeedRecovered {
+            == WorldEventKind::NeedRecovered {
                 resident: SimId(1),
+                need: NeedKind::Toilet,
                 value: 0,
             }
     }));
@@ -1840,12 +1935,19 @@ fn autonomous_toilet_need_uses_human_plan_and_recovers_only_on_completion() {
 #[test]
 fn cottage_snapshot_exposes_authoritative_status_for_a_resident_card() {
     let mut simulation = load_simulation();
-    assert!(simulation.set_toilet_need(SimId(1), 50));
+    assert!(simulation.set_need(SimId(1), NeedKind::Toilet, 50));
     simulation.advance_tick();
 
     let resident = private_snapshot(&simulation, SimId(1));
-    assert_eq!(resident.toilet_need, Some(51));
-    assert_eq!(resident.autonomous_intention, Some(ClientIntention::Toilet));
+    assert_eq!(
+        resident
+            .needs
+            .iter()
+            .find(|(kind, _)| *kind == NeedKind::Toilet)
+            .map(|(_, value)| *value),
+        Some(51)
+    );
+    assert_eq!(resident.autonomous_intention, Some(NeedKind::Toilet));
     assert!(resident.player_tasks.is_empty());
 
     let mut simulation = load_simulation();
@@ -1874,18 +1976,19 @@ fn non_toilet_object_completion_does_not_recover_toilet_need() {
     let mut simulation = load_simulation();
     let sink = add_non_toilet_object(&mut simulation);
     let wash_hands = DefinitionId::new("affordance.wash_hands");
-    assert!(simulation.set_toilet_need(SimId(1), 30));
+    assert!(simulation.set_need(SimId(1), NeedKind::Toilet, 30));
 
     assert!(simulation.begin_use_object(SimId(1), &sink, &wash_hands, 0));
     simulation.advance_tick();
     simulation.advance_tick();
 
-    assert_eq!(simulation.toilet_need(SimId(1)), Some(32));
+    assert_eq!(simulation.need(SimId(1), NeedKind::Toilet), Some(32));
     assert!(!simulation.event_ledger().iter().any(|event| {
         matches!(
             event.kind,
-            WorldEventKind::ToiletNeedRecovered {
+            WorldEventKind::NeedRecovered {
                 resident: SimId(1),
+                need: NeedKind::Toilet,
                 ..
             }
         )
@@ -1968,22 +2071,22 @@ fn deferred_player_ground_move_uses_the_live_navigation_path() {
 #[test]
 fn toilet_intention_uses_its_own_hysteresis_before_completion_recovers_it() {
     let mut simulation = load_simulation();
-    assert!(simulation.set_toilet_need(SimId(1), 50));
+    assert!(simulation.set_need(SimId(1), NeedKind::Toilet, 50));
 
     simulation.advance_tick();
-    assert!(simulation.has_autonomous_toilet_intention(SimId(1)));
-    assert!(simulation.set_toilet_need(SimId(1), 21));
+    assert!(simulation.intention(SimId(1)).is_some());
+    assert!(simulation.set_need(SimId(1), NeedKind::Toilet, 21));
 
     for _ in 0..3 {
         simulation.advance_tick();
     }
     // It remains selected below the activation threshold because its
     // lower retention threshold belongs to the current intention.
-    assert!(simulation.has_autonomous_toilet_intention(SimId(1)));
-    assert_eq!(simulation.toilet_need(SimId(1)), Some(0));
+    assert!(simulation.intention(SimId(1)).is_some());
+    assert_eq!(simulation.need(SimId(1), NeedKind::Toilet), Some(0));
 
     simulation.advance_tick();
-    assert!(!simulation.has_autonomous_toilet_intention(SimId(1)));
+    assert!(simulation.intention(SimId(1)).is_none());
 }
 
 fn assert_no_resident_overlap(simulation: &Simulation) {
@@ -2011,6 +2114,11 @@ fn advance_until_arrivals(
     let mut second_arrival_was_deferred = false;
 
     for _ in 0..64 {
+        // The script drives both residents explicitly; appetite is held down
+        // so the subject stays claim arbitration rather than whether somebody
+        // fancied a sit down halfway across the room.
+        hold_needs_at_bay(simulation, first.0);
+        hold_needs_at_bay(simulation, second.0);
         simulation.advance_tick();
         assert_no_resident_overlap(simulation);
         for event in simulation.ingested_events() {
@@ -2396,7 +2504,7 @@ fn urgent_need_preempts_a_player_move_then_resumes_it() {
     );
 
     // Push the toilet need over its urgent threshold (authored 80).
-    assert!(simulation.set_toilet_need(resident, 85));
+    assert!(simulation.set_need(resident, NeedKind::Toilet, 85));
     simulation.advance_tick();
 
     // The player move is paused, not cancelled, and the urgent walk to the
@@ -2482,7 +2590,7 @@ fn run_queue_and_preemption_script() -> Vec<WorldEvent> {
     });
     simulation.advance_tick();
 
-    assert!(simulation.set_toilet_need(resident, 90));
+    assert!(simulation.set_need(resident, NeedKind::Toilet, 90));
     simulation.submit_player_command(PlayerCommand::CancelPlayerTask {
         task: PlayerTaskId(203),
     });

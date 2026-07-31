@@ -1,10 +1,9 @@
 // Placed fixtures. A resident stands on the tile of the fixture they use, so
 // every object here sits on a walkable tile rather than inside a wall.
 //
-// Everything below the toilet is deliberately inert: it is placed and drawn so
-// the cottage reads as a home, but it carries no affordances and no need
-// recovers from it yet. Making this furniture live belongs with the six scalar
-// needs.
+// Each affordance declares the need it answers and by how much, so making the
+// bed restful or the hearth warming is a content change rather than a code
+// one. The simulation holds no table of which fixture serves which appetite.
 //
 // `solid` marks the things a person stands *beside* rather than on. The
 // toilet, the corner seat, the sofa and the bed are all occupied, so they stay
@@ -21,6 +20,7 @@
                 (
                     id: "affordance.use_toilet",
                     display_name: "Use the toilet",
+                    recovers: Some((need: Toilet, amount: 100)),
                     slot: "slot.use",
                     capability: Hands,
                     duration_ticks: 1,
@@ -34,8 +34,17 @@
             object_type: "object_type.sink",
             solid: true,
             position: (place: 0, x: 1, y: 10),
-            slots: [],
-            affordances: [],
+            slots: [(id: "slot.use")],
+            affordances: [
+                (
+                    id: "affordance.wash",
+                    display_name: "Wash",
+                    recovers: Some((need: Hygiene, amount: 80)),
+                    slot: "slot.use",
+                    capability: Hands,
+                    duration_ticks: 4,
+                ),
+            ],
         ),
         (
             id: "object.cottage_stove",
@@ -43,8 +52,17 @@
             object_type: "object_type.stove",
             solid: true,
             position: (place: 0, x: 2, y: 10),
-            slots: [],
-            affordances: [],
+            slots: [(id: "slot.cook")],
+            affordances: [
+                (
+                    id: "affordance.make_a_meal",
+                    display_name: "Make something to eat",
+                    recovers: Some((need: Hunger, amount: 90)),
+                    slot: "slot.cook",
+                    capability: Hands,
+                    duration_ticks: 8,
+                ),
+            ],
         ),
         (
             id: "object.cottage_table",
@@ -61,8 +79,17 @@
             display_name: "The sofa",
             object_type: "object_type.sofa",
             position: (place: 0, x: 11, y: 8),
-            slots: [],
-            affordances: [],
+            slots: [(id: "slot.sit")],
+            affordances: [
+                (
+                    id: "affordance.sit_down",
+                    display_name: "Sit down",
+                    recovers: Some((need: Comfort, amount: 70)),
+                    slot: "slot.sit",
+                    capability: Hands,
+                    duration_ticks: 6,
+                ),
+            ],
         ),
         (
             id: "object.cottage_hearth",
@@ -70,8 +97,17 @@
             object_type: "object_type.hearth",
             solid: true,
             position: (place: 0, x: 13, y: 9),
-            slots: [],
-            affordances: [],
+            slots: [(id: "slot.fireside")],
+            affordances: [
+                (
+                    id: "affordance.warm_up",
+                    display_name: "Warm up by the fire",
+                    recovers: Some((need: Warmth, amount: 85)),
+                    slot: "slot.fireside",
+                    capability: Hands,
+                    duration_ticks: 6,
+                ),
+            ],
         ),
         // Upstairs.
         (
@@ -79,8 +115,17 @@
             display_name: "The bed",
             object_type: "object_type.bed",
             position: (place: 1, x: 3, y: 9),
-            slots: [],
-            affordances: [],
+            slots: [(id: "slot.sleep")],
+            affordances: [
+                (
+                    id: "affordance.sleep",
+                    display_name: "Sleep",
+                    recovers: Some((need: Energy, amount: 100)),
+                    slot: "slot.sleep",
+                    capability: Hands,
+                    duration_ticks: 20,
+                ),
+            ],
         ),
         (
             id: "object.cottage_wardrobe",

@@ -1,10 +1,10 @@
 use std::collections::BTreeMap;
 
 use village_sim::{
-    ClientIntention, ClientMemorySnapshot, ClientPerception, ClientPlayerTaskSnapshot,
-    ClientPlayerTaskState, ClientResidentSnapshot, DefinitionId, HouseholdPrivateSnapshot,
-    PlayerCommand, PlayerCommandRejection, PlayerTaskId, RelationshipDimension, ScenarioContent,
-    SimId, Simulation, TilePosition, TimeOfDay, WorldEvent, WorldEventKind,
+    ClientMemorySnapshot, ClientPerception, ClientPlayerTaskSnapshot, ClientPlayerTaskState,
+    ClientResidentSnapshot, DefinitionId, HouseholdPrivateSnapshot, NeedKind, PlayerCommand,
+    PlayerCommandRejection, PlayerTaskId, RelationshipDimension, ScenarioContent, SimId,
+    Simulation, TilePosition, TimeOfDay, WorldEvent, WorldEventKind,
 };
 
 use super::{
@@ -160,15 +160,16 @@ fn decorative_furniture_is_not_a_click_target() {
     let snapshot = Simulation::from_content(content)
         .expect("fixture resolves")
         .cottage_snapshot();
-    let sofa = snapshot
+    let table = snapshot
         .objects
         .iter()
-        .find(|object| object.id == DefinitionId::new("object.cottage_sofa"))
-        .expect("the sofa is placed");
+        .find(|object| object.id == DefinitionId::new("object.cottage_table"))
+        .expect("the table is placed");
 
-    // The sofa is placed and drawn but carries no affordances yet, so clicking
-    // it must not produce an order the simulation would only reject.
-    assert_eq!(context_actions_at(&snapshot, sofa.position), None);
+    // The table is placed and drawn but answers no need, so clicking it must
+    // not produce an order the simulation would only reject. The sofa, by
+    // contrast, now offers a sit down.
+    assert_eq!(context_actions_at(&snapshot, table.position), None);
 }
 
 #[test]
@@ -312,7 +313,7 @@ fn semantic_feed_narrates_the_pargeter_seat_moment() {
                 },
                 household: true,
                 private: Some(HouseholdPrivateSnapshot {
-                    toilet_need: Some(0),
+                    needs: vec![(NeedKind::Toilet, 0)],
                     autonomous_intention: None,
                     player_tasks: Vec::new(),
                     recent_perception: Some(ClientPerception::TookPargeterSeat),
@@ -332,7 +333,7 @@ fn semantic_feed_narrates_the_pargeter_seat_moment() {
                 },
                 household: true,
                 private: Some(HouseholdPrivateSnapshot {
-                    toilet_need: None,
+                    needs: Vec::new(),
                     autonomous_intention: None,
                     player_tasks: Vec::new(),
                     recent_perception: Some(ClientPerception::WitnessedPargeterSeat),
@@ -386,7 +387,7 @@ fn semantic_feed_announces_quiz_arrival() {
             },
             household: true,
             private: Some(HouseholdPrivateSnapshot {
-                toilet_need: None,
+                needs: Vec::new(),
                 autonomous_intention: None,
                 player_tasks: Vec::new(),
                 recent_perception: None,
@@ -475,8 +476,8 @@ fn resident_card_uses_only_projected_authoritative_status() {
         },
         household: true,
         private: Some(HouseholdPrivateSnapshot {
-            toilet_need: Some(50),
-            autonomous_intention: Some(ClientIntention::Toilet),
+            needs: vec![(NeedKind::Toilet, 50)],
+            autonomous_intention: Some(NeedKind::Toilet),
             player_tasks: vec![
                 ClientPlayerTaskSnapshot {
                     id: PlayerTaskId(7),
@@ -500,7 +501,7 @@ fn resident_card_uses_only_projected_authoritative_status() {
 
     assert_eq!(
         resident_status_text(&resident),
-        "Rowan Bell\nToilet need: 50\nIntention: Use toilet\nCurrent tasks:\n- #7 active\n- #8 queued\n- #9 paused"
+        "Rowan Bell\nNeeds:\n  toilet: 50\nIntention: Use toilet\nCurrent tasks:\n- #7 active\n- #8 queued\n- #9 paused"
     );
 }
 
@@ -839,7 +840,7 @@ fn cancellable_tasks_project_the_whole_queue_head_first() {
             },
             household: true,
             private: Some(HouseholdPrivateSnapshot {
-                toilet_need: Some(50),
+                needs: vec![(NeedKind::Toilet, 50)],
                 autonomous_intention: None,
                 player_tasks: vec![
                     ClientPlayerTaskSnapshot {

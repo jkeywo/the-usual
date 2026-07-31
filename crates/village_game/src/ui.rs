@@ -2,9 +2,9 @@ use std::collections::BTreeMap;
 
 use bevy::prelude::*;
 use village_sim::{
-    ClientIntention, ClientLabelSnapshot, ClientMemorySnapshot, ClientPerception,
-    ClientPlayerTaskState, CottageSnapshot, PlayerTaskId, RelationshipDimension, SimId, TimeOfDay,
-    WorldEvent, WorldEventKind,
+    ClientLabelSnapshot, ClientMemorySnapshot, ClientPerception, ClientPlayerTaskState,
+    CottageSnapshot, NeedKind, PlayerTaskId, RelationshipDimension, SimId, TimeOfDay, WorldEvent,
+    WorldEventKind,
 };
 
 use crate::*;
@@ -267,13 +267,25 @@ pub(crate) fn resident_status_text(resident: &village_sim::ClientResidentSnapsho
             resident.display_name
         );
     };
-    let need = private
-        .toilet_need
-        .map_or_else(|| "not applicable".to_owned(), |value| value.to_string());
-    let intention = match private.autonomous_intention {
-        Some(ClientIntention::Toilet) => "Use toilet",
-        None => "None",
+    // Every need is listed, most pressing first, so the card says what a
+    // person actually wants rather than reporting one appetite.
+    let mut pressing = private.needs.clone();
+    pressing.sort_by_key(|(kind, value)| (std::cmp::Reverse(*value), *kind));
+    let need = if pressing.is_empty() {
+        "  none".to_owned()
+    } else {
+        pressing
+            .iter()
+            .map(|(kind, value)| format!("  {}: {value}", kind.label()))
+            .collect::<Vec<_>>()
+            .join(
+                "
+",
+            )
     };
+    let intention = private
+        .autonomous_intention
+        .map_or("None", NeedKind::intention_label);
     let tasks = if private.player_tasks.is_empty() {
         "Current tasks:\n- None".to_owned()
     } else {
@@ -299,7 +311,7 @@ pub(crate) fn resident_status_text(resident: &village_sim::ClientResidentSnapsho
         ""
     };
     format!(
-        "{}\nToilet need: {need}\nIntention: {intention}\n{tasks}{perception}{commitment}{}{}",
+        "{}\nNeeds:\n{need}\nIntention: {intention}\n{tasks}{perception}{commitment}{}{}",
         resident.display_name,
         remembered_text(&private.memories),
         opinions_text(&private.labels)

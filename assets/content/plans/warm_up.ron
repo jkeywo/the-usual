@@ -1,0 +1,6 @@
+(
+    id: "plan.warm_up",
+    object: "object.cottage_hearth",
+    affordance: "affordance.warm_up",
+    priority: 0,
+)

@@ -1,0 +1,6 @@
+(
+    id: "plan.make_a_meal",
+    object: "object.cottage_stove",
+    affordance: "affordance.make_a_meal",
+    priority: 0,
+)

@@ -52,8 +52,10 @@ pub enum WorldEventKind {
         object: DefinitionId,
         affordance: DefinitionId,
     },
-    ToiletNeedRecovered {
+    /// A use answered one of a resident's needs, leaving it at `value`.
+    NeedRecovered {
         resident: SimId,
+        need: NeedKind,
         value: u8,
     },
     PlayerCommandAccepted {

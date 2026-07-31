@@ -57,10 +57,14 @@ pub struct Simulation {
     pub(crate) go_to: BTreeMap<SimId, GoToState>,
     pub(crate) use_requests: Vec<UseRequest>,
     pub(crate) active_object_uses: BTreeMap<SimId, ActiveObjectUse>,
-    pub(crate) toilet_needs: BTreeMap<SimId, ToiletNeedState>,
-    pub(crate) autonomous_toilet_plans: BTreeMap<SimId, ToiletPlan>,
-    pub(crate) autonomous_toilet_intentions: BTreeSet<SimId>,
-    pub(crate) urgent_toilet_intentions: BTreeSet<SimId>,
+    /// Every resident's needs, keyed by whose and which.
+    pub(crate) needs: BTreeMap<(SimId, NeedKind), NeedState>,
+    /// How each resident answers each need, resolved from their conduct.
+    pub(crate) need_plans: BTreeMap<(SimId, NeedKind), NeedPlan>,
+    /// The one need currently driving each resident, if any.
+    pub(crate) intentions: BTreeMap<SimId, NeedKind>,
+    /// Residents whose driving need has crossed its urgent threshold.
+    pub(crate) urgent_intentions: BTreeSet<SimId>,
     pub(crate) player_command_inbox: Vec<PlayerCommand>,
     pub(crate) player_tasks: BTreeMap<PlayerTaskId, PlayerTaskState>,
     pub(crate) player_task_queue: BTreeMap<SimId, VecDeque<QueuedPlayerTask>>,
@@ -151,10 +155,10 @@ pub struct ClientResidentSnapshot {
 /// The half of a resident only their own household can see.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct HouseholdPrivateSnapshot {
-    /// The current authoritative scalar need, when the resident owns one.
-    pub toilet_need: Option<u8>,
-    /// The autonomous intention currently selected by the simulation.
-    pub autonomous_intention: Option<ClientIntention>,
+    /// Every need this resident carries, with how pressing each is.
+    pub needs: Vec<(NeedKind, u8)>,
+    /// The need currently driving them, if any.
+    pub autonomous_intention: Option<NeedKind>,
     /// The resident's ordered player task queue, head first. Each entry is
     /// individually cancellable by its stable id.
     pub player_tasks: Vec<ClientPlayerTaskSnapshot>,
@@ -327,10 +331,10 @@ impl Simulation {
             go_to: BTreeMap::new(),
             use_requests: Vec::new(),
             active_object_uses: BTreeMap::new(),
-            toilet_needs: BTreeMap::new(),
-            autonomous_toilet_plans: BTreeMap::new(),
-            autonomous_toilet_intentions: BTreeSet::new(),
-            urgent_toilet_intentions: BTreeSet::new(),
+            needs: BTreeMap::new(),
+            need_plans: BTreeMap::new(),
+            intentions: BTreeMap::new(),
+            urgent_intentions: BTreeSet::new(),
             player_command_inbox: Vec::new(),
             player_tasks: BTreeMap::new(),
             player_task_queue: BTreeMap::new(),
@@ -375,16 +379,14 @@ impl Simulation {
                 });
             }
             let sim_id = simulation.spawn_resident(person, placement.position);
-            if let Some(need) = person
-                .needs
-                .iter()
-                .find(|need| need.kind == NeedKind::Toilet)
-            {
-                let plan =
-                    resolve_human_toilet_plan(person, &conducts, &plans, &simulation.objects)?;
-                simulation.toilet_needs.insert(
-                    sim_id,
-                    ToiletNeedState {
+            // Every authored need becomes a scalar, and the resident's conduct
+            // is asked how they answer it. A need nobody can answer is a
+            // content error rather than a resident who wants something
+            // impossible.
+            for need in &person.needs {
+                simulation.needs.insert(
+                    (sim_id, need.kind),
+                    NeedState {
                         value: need.initial,
                         decay_per_tick: need.decay_per_tick,
                         activate_at: need.activate_at,
@@ -393,7 +395,9 @@ impl Simulation {
                         urgent_at: need.urgent_at,
                     },
                 );
-                simulation.autonomous_toilet_plans.insert(sim_id, plan);
+                let plan =
+                    resolve_need_plan(person, need.kind, &conducts, &plans, &simulation.objects)?;
+                simulation.need_plans.insert((sim_id, need.kind), plan);
             }
         }
 
@@ -553,10 +557,8 @@ impl Simulation {
                     position,
                     household,
                     private: (household || omniscient).then(|| HouseholdPrivateSnapshot {
-                        toilet_need: self.toilet_need(*id),
-                        autonomous_intention: self
-                            .has_autonomous_toilet_intention(*id)
-                            .then_some(ClientIntention::Toilet),
+                        needs: self.needs_of(*id),
+                        autonomous_intention: self.intention(*id),
                         player_tasks: self.client_player_tasks(*id),
                         recent_perception: self.moments.get(id).map(|moment| moment.perception),
                         attending_quiz: self.commitments.contains_key(id),
@@ -880,24 +882,35 @@ impl Simulation {
         self.capability_claims.get(&(resident, capability)).cloned()
     }
 
-    /// Returns the bounded Toilet need value, where higher means more urgent.
+    /// A bounded need value, where higher means more pressing.
     #[must_use]
-    pub fn toilet_need(&self, resident: SimId) -> Option<u8> {
-        self.toilet_needs.get(&resident).map(|need| need.value)
+    pub fn need(&self, resident: SimId, kind: NeedKind) -> Option<u8> {
+        self.needs.get(&(resident, kind)).map(|need| need.value)
     }
 
-    /// Test and debug support for setting the narrow first autonomous need.
-    pub fn set_toilet_need(&mut self, resident: SimId, value: u8) -> bool {
-        let Some(need) = self.toilet_needs.get_mut(&resident) else {
+    /// Every need this resident has, in a stable order.
+    #[must_use]
+    pub fn needs_of(&self, resident: SimId) -> Vec<(NeedKind, u8)> {
+        self.needs
+            .iter()
+            .filter(|((who, _), _)| *who == resident)
+            .map(|((_, kind), need)| (*kind, need.value))
+            .collect()
+    }
+
+    /// Test and debug support for setting a need directly.
+    pub fn set_need(&mut self, resident: SimId, kind: NeedKind, value: u8) -> bool {
+        let Some(need) = self.needs.get_mut(&(resident, kind)) else {
             return false;
         };
         need.value = value;
         true
     }
 
+    /// The need currently driving a resident, if any.
     #[must_use]
-    pub fn has_autonomous_toilet_intention(&self, resident: SimId) -> bool {
-        self.autonomous_toilet_intentions.contains(&resident)
+    pub fn intention(&self, resident: SimId) -> Option<NeedKind> {
+        self.intentions.get(&resident).copied()
     }
 
     /// Consumes exactly one deterministic 250 ms simulation tick.
@@ -913,8 +926,8 @@ impl Simulation {
         self.sync_person_interactables();
         self.fade_memories();
         self.settle_beliefs();
-        self.update_toilet_needs();
-        self.choose_autonomous_toilet_plans();
+        self.update_needs();
+        self.choose_intentions();
         self.pursue_commitments();
         self.dispatch_player_queues();
         self.tick_go_to();
@@ -930,83 +943,118 @@ impl Simulation {
         self.pending_events.push(event);
     }
 
-    fn update_toilet_needs(&mut self) {
-        for need in self.toilet_needs.values_mut() {
+    fn update_needs(&mut self) {
+        for need in self.needs.values_mut() {
             need.value = need.value.saturating_add(need.decay_per_tick);
         }
     }
 
-    fn choose_autonomous_toilet_plans(&mut self) {
-        let residents = self.toilet_needs.keys().copied().collect::<Vec<_>>();
+    /// Picks the one need driving each resident and acts on it.
+    ///
+    /// The rule is deliberately small: whichever activated need is most
+    /// pressing wins, and once chosen it holds its resident until it falls
+    /// below its retention threshold. Reconsidering from scratch every tick
+    /// would let two nearly equal appetites trade somebody back and forth
+    /// while neither was ever satisfied. Genuine utility scoring belongs to
+    /// `agent-autonomy`; this stands in for it until then.
+    fn choose_intentions(&mut self) {
+        let residents = self
+            .needs
+            .keys()
+            .map(|(resident, _)| *resident)
+            .collect::<BTreeSet<_>>();
         for resident in residents {
-            let need = self
-                .toilet_needs
-                .get(&resident)
-                .expect("resident was collected from toilet needs");
-            let (value, activate_at, retain_above, urgent_at) = (
-                need.value,
-                need.activate_at,
-                need.retain_above,
-                need.urgent_at,
-            );
+            let held = self.intentions.get(&resident).copied();
+            // A held need keeps its resident while it stays above retention.
+            let retained = held.filter(|kind| {
+                self.needs
+                    .get(&(resident, *kind))
+                    .is_some_and(|need| need.value > need.retain_above)
+            });
+            let chosen = retained.or_else(|| self.most_pressing_need(resident));
+            let Some(kind) = chosen else {
+                self.intentions.remove(&resident);
+                self.urgent_intentions.remove(&resident);
+                continue;
+            };
+            self.intentions.insert(resident, kind);
 
-            let selected = self.autonomous_toilet_intentions.contains(&resident);
-            if selected && value <= retain_above {
-                self.autonomous_toilet_intentions.remove(&resident);
-                self.urgent_toilet_intentions.remove(&resident);
-                continue;
-            }
-            if !selected && value < activate_at {
-                continue;
-            }
-            self.autonomous_toilet_intentions.insert(resident);
+            let need = self
+                .needs
+                .get(&(resident, kind))
+                .expect("the chosen need belongs to this resident");
+            let (value, retain_above, urgent_at) = (need.value, need.retain_above, need.urgent_at);
 
             // Escalate to, or relax from, the Urgent band using the same
             // hysteresis the intention itself uses to remain selected.
             if value >= urgent_at {
-                self.urgent_toilet_intentions.insert(resident);
+                self.urgent_intentions.insert(resident);
             } else if value <= retain_above {
-                self.urgent_toilet_intentions.remove(&resident);
+                self.urgent_intentions.remove(&resident);
             }
-            let urgent = self.urgent_toilet_intentions.contains(&resident);
+            let urgent = self.urgent_intentions.contains(&resident);
 
-            let plan = self
-                .autonomous_toilet_plans
-                .get(&resident)
-                .expect("every toilet need has a resolved conduct plan")
-                .clone();
+            let Some(plan) = self.need_plans.get(&(resident, kind)).cloned() else {
+                continue;
+            };
 
             if urgent {
                 // Urgent overrides the player queue: pause whatever player order
-                // holds the resident's slot (unless it is already the toilet),
-                // then drive the toilet plan in the Urgent band. The paused
+                // holds the resident's slot (unless it is already this need's
+                // work), then drive the plan in the Urgent band. The paused
                 // order stays at its queue head and resumes on recovery.
-                if !self.resident_engaged_with_toilet(resident, &plan) {
+                if !self.resident_engaged_with(resident, &plan) {
                     self.pause_player_head_for_urgent(resident);
                 }
-                self.drive_toilet_plan(resident, &plan, ActionBand::Urgent);
+                self.drive_need_plan(resident, &plan, ActionBand::Urgent);
                 continue;
             }
 
             // Non-urgent autonomy never preempts: it yields entirely to any
             // player queue, and to work already in flight for the resident.
+            // It also stands aside for a commitment whose hour has come —
+            // otherwise ordinary appetite takes the execution slot first every
+            // tick and an accepted invitation is never once kept.
             if self.resident_has_player_queue(resident)
+                || self.has_due_commitment(resident)
                 || !self.resident_execution_slot_free(resident)
             {
                 continue;
             }
-            self.drive_toilet_plan(resident, &plan, ActionBand::Autonomous);
+            self.drive_need_plan(resident, &plan, ActionBand::Autonomous);
         }
     }
 
-    /// Drives the two-phase toilet plan in a given band: first physically
-    /// reach the object tile, then enter the ordinary claim/use path.
-    fn drive_toilet_plan(&mut self, resident: SimId, plan: &ToiletPlan, band: ActionBand) {
-        let destination = self
-            .objects
-            .get(&plan.object)
-            .expect("resolved toilet plan names a loaded object")
-            .position;
+    /// Whether the resident holds a commitment whose hour has arrived.
+    fn has_due_commitment(&self, resident: SimId) -> bool {
+        let now = self.time_of_day();
+        self.commitments
+            .get(&resident)
+            .is_some_and(|commitment| now >= commitment.active_from)
+    }
+
+    /// The resident's most pressing need that has crossed its activation
+    /// threshold, if any. Ties break on `NeedKind` order so the choice is
+    /// deterministic rather than dependent on map iteration.
+    fn most_pressing_need(&self, resident: SimId) -> Option<NeedKind> {
+        self.needs
+            .iter()
+            .filter(|((who, _), need)| *who == resident && need.value >= need.activate_at)
+            .max_by_key(|((_, kind), need)| (need.value, std::cmp::Reverse(*kind)))
+            .map(|((_, kind), _)| *kind)
+    }
+
+    /// Drives a need's plan in a given band: first physically reach the
+    /// fixture, then enter the ordinary claim/use path.
+    fn drive_need_plan(&mut self, resident: SimId, plan: &NeedPlan, band: ActionBand) {
+        let Some(target) = self.objects.get(&plan.object).map(|object| object.position) else {
+            return;
+        };
+        // Solid fixtures are used from beside them, exactly as a player order
+        // approaches them.
+        let Some(destination) = self.use_approach_tile(resident, target) else {
+            return;
+        };
         if self.resident_position(resident) != Some(destination) {
             if !self.go_to.contains_key(&resident) {
                 let _ = self.begin_go_to_banded(resident, destination, plan.priority, band, None);
@@ -1031,13 +1079,13 @@ impl Simulation {
         );
     }
 
-    /// Whether the resident is already physically engaged with the toilet plan
-    /// — walking to it, requesting it, or actively using it — so an urgent
-    /// need need not preempt anything.
-    fn resident_engaged_with_toilet(&self, resident: SimId, plan: &ToiletPlan) -> bool {
-        let toilet_position = self.objects.get(&plan.object).map(|object| object.position);
+    /// Whether the resident is already physically engaged with this plan —
+    /// walking to it, requesting it, or actively using it — so an urgent need
+    /// need not preempt anything.
+    fn resident_engaged_with(&self, resident: SimId, plan: &NeedPlan) -> bool {
+        let target = self.objects.get(&plan.object).map(|object| object.position);
         if let Some(state) = self.go_to.get(&resident)
-            && Some(state.destination) == toilet_position
+            && Some(state.destination) == target
         {
             return true;
         }
@@ -1132,7 +1180,7 @@ impl Simulation {
     fn dispatch_player_queues(&mut self) {
         let residents = self.player_task_queue.keys().copied().collect::<Vec<_>>();
         for resident in residents {
-            if self.urgent_toilet_intentions.contains(&resident) {
+            if self.urgent_intentions.contains(&resident) {
                 continue;
             }
             let Some(head) = self
@@ -1356,8 +1404,15 @@ impl Simulation {
                 self.emit(WorldEventKind::QuizArrived { resident });
                 continue;
             }
+            // A commitment yields to a player order and to an *urgent* need,
+            // but not to ordinary appetite. With six needs decaying at once
+            // somebody is nearly always peckish or chilly, and yielding to any
+            // of them meant an accepted invitation was never once kept.
+            // Weighing a promise against an appetite properly is what
+            // agent-autonomy is for; outranking the ordinary ones is the
+            // smallest thing that keeps a promise meaningful until then.
             if self.resident_has_player_queue(resident)
-                || self.autonomous_toilet_intentions.contains(&resident)
+                || self.urgent_intentions.contains(&resident)
                 || !self.resident_execution_slot_free(resident)
             {
                 continue;
@@ -1477,7 +1532,7 @@ impl Simulation {
 
         // Player orders own the resident's next action, so a competing
         // autonomous request is naturally suppressed by band and by the
-        // non-urgent yield in `choose_autonomous_toilet_plans`; a busy resident
+        // non-urgent yield in `choose_intentions`; a busy resident
         // simply queues the order behind its current work.
         self.player_tasks.insert(task, PlayerTaskState::Queued);
         self.player_task_queue
@@ -1686,8 +1741,10 @@ impl Simulation {
                 .expect("active resident was collected from active uses");
             active.ticks_remaining = active.ticks_remaining.saturating_sub(1);
             if active.ticks_remaining == 0 {
-                let recovers_toilet_need =
-                    self.matches_resolved_toilet_plan(resident, &active.object, &active.affordance);
+                // What a use does for a need is declared on the affordance,
+                // so the simulation never holds a table of which fixture
+                // serves which appetite.
+                let recovery = self.authored_recovery(&active.object, &active.affordance);
                 self.object_slot_claims
                     .remove(&(active.object.clone(), active.slot.clone()));
                 self.capability_claims
@@ -1700,8 +1757,8 @@ impl Simulation {
                     object: active.object,
                     affordance: active.affordance,
                 });
-                if recovers_toilet_need {
-                    self.recover_toilet_need(resident);
+                if let Some(recovery) = recovery {
+                    self.recover_need(resident, recovery);
                 }
             } else {
                 self.active_object_uses.insert(resident, active);
@@ -1993,25 +2050,35 @@ impl Simulation {
             .is_some_and(|position| position.place == tile.place)
     }
 
-    fn recover_toilet_need(&mut self, resident: SimId) {
-        let Some(value) = self.toilet_needs.get_mut(&resident).map(|need| {
-            need.value = need.value.saturating_sub(need.recovery);
+    /// What an authored affordance does for a need, if anything.
+    pub(crate) fn authored_recovery(
+        &self,
+        object: &DefinitionId,
+        affordance: &DefinitionId,
+    ) -> Option<NeedRecoveryDefinition> {
+        self.objects
+            .get(object)
+            .and_then(|object| {
+                object
+                    .affordances
+                    .iter()
+                    .find(|candidate| candidate.id == *affordance)
+            })
+            .and_then(|affordance| affordance.recovers)
+    }
+
+    fn recover_need(&mut self, resident: SimId, recovery: NeedRecoveryDefinition) {
+        let Some(value) = self.needs.get_mut(&(resident, recovery.need)).map(|need| {
+            need.value = need.value.saturating_sub(recovery.amount);
             need.value
         }) else {
             return;
         };
-        self.emit(WorldEventKind::ToiletNeedRecovered { resident, value });
-    }
-
-    pub(crate) fn matches_resolved_toilet_plan(
-        &self,
-        resident: SimId,
-        object: &DefinitionId,
-        affordance: &DefinitionId,
-    ) -> bool {
-        self.autonomous_toilet_plans
-            .get(&resident)
-            .is_some_and(|plan| plan.object == *object && plan.affordance == *affordance)
+        self.emit(WorldEventKind::NeedRecovered {
+            resident,
+            need: recovery.need,
+            value,
+        });
     }
 
     fn tick_one_go_to(&mut self, resident: SimId) {
@@ -2327,12 +2394,21 @@ impl Simulation {
     }
 }
 
-pub(crate) fn resolve_human_toilet_plan(
+/// Finds how a person's conduct answers one need.
+///
+/// Resolution is semantic rather than by name: each conduct method names a
+/// plan, each plan names an object and affordance, and an affordance declares
+/// the need it recovers. The highest-priority method whose affordance answers
+/// this need wins. Nothing here knows that a toilet serves the Toilet need —
+/// that lives in content, which is what lets the shop or the pub answer a need
+/// the moment somebody authors it.
+pub(crate) fn resolve_need_plan(
     person: &PersonDefinition,
+    kind: NeedKind,
     conducts: &BTreeMap<DefinitionId, ConductAsset>,
     plans: &BTreeMap<DefinitionId, PlanAsset>,
     objects: &BTreeMap<DefinitionId, SmartObjectDefinition>,
-) -> Result<ToiletPlan, ContentError> {
+) -> Result<NeedPlan, ContentError> {
     let conduct_id = person
         .conducts
         .first()
@@ -2346,34 +2422,43 @@ pub(crate) fn resolve_human_toilet_plan(
             person: person.id.clone(),
             conduct: conduct_id.clone(),
         })?;
-    let method = conduct
-        .methods
-        .iter()
-        .filter(|method| method.slot == DefinitionId::new("conduct.use_toilet"))
-        .max_by_key(|method| method.priority)
-        .ok_or_else(|| ContentError::MissingToiletMethod {
-            conduct: conduct.id.clone(),
-        })?;
-    let plan = plans
-        .get(&method.plan)
-        .ok_or_else(|| ContentError::MissingToiletPlan {
-            conduct: conduct.id.clone(),
-            plan: method.plan.clone(),
-        })?;
-    let is_valid = objects.get(&plan.object).is_some_and(|object| {
-        object
+
+    let mut methods = conduct.methods.iter().collect::<Vec<_>>();
+    methods.sort_by_key(|method| std::cmp::Reverse(method.priority));
+    for method in methods {
+        let plan = plans
+            .get(&method.plan)
+            .ok_or_else(|| ContentError::MissingNeedPlan {
+                conduct: conduct.id.clone(),
+                plan: method.plan.clone(),
+            })?;
+        let Some(object) = objects.get(&plan.object) else {
+            return Err(ContentError::InvalidNeedPlan {
+                plan: plan.id.clone(),
+            });
+        };
+        let Some(affordance) = object
             .affordances
             .iter()
-            .any(|affordance| affordance.id == plan.affordance)
-    });
-    if !is_valid {
-        return Err(ContentError::InvalidToiletPlan {
-            plan: plan.id.clone(),
-        });
+            .find(|affordance| affordance.id == plan.affordance)
+        else {
+            return Err(ContentError::InvalidNeedPlan {
+                plan: plan.id.clone(),
+            });
+        };
+        if affordance
+            .recovers
+            .is_some_and(|recovery| recovery.need == kind)
+        {
+            return Ok(NeedPlan {
+                object: plan.object.clone(),
+                affordance: plan.affordance.clone(),
+                priority: plan.priority + method.priority,
+            });
+        }
     }
-    Ok(ToiletPlan {
-        object: plan.object.clone(),
-        affordance: plan.affordance.clone(),
-        priority: plan.priority + method.priority,
+    Err(ContentError::NoPlanAnswersNeed {
+        person: person.id.clone(),
+        need: kind,
     })
 }

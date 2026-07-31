@@ -1,9 +1,41 @@
+// How an ordinary person answers the things a body wants.
+//
+// A method names a plan; a plan names a fixture and an affordance; the
+// affordance declares the need it recovers. Resolution follows that
+// declaration rather than the slot's name, so nothing here has to agree with
+// the simulation about which need is which — a second way to eat is a new
+// method at a higher priority, and no code changes.
 (
     id: "conduct.human",
     methods: [
         (
+            slot: "conduct.eat",
+            plan: "plan.make_a_meal",
+            priority: 0,
+        ),
+        (
+            slot: "conduct.rest",
+            plan: "plan.sleep",
+            priority: 0,
+        ),
+        (
             slot: "conduct.use_toilet",
             plan: "plan.toilet_need",
+            priority: 0,
+        ),
+        (
+            slot: "conduct.wash",
+            plan: "plan.wash",
+            priority: 0,
+        ),
+        (
+            slot: "conduct.warm_up",
+            plan: "plan.warm_up",
+            priority: 0,
+        ),
+        (
+            slot: "conduct.sit_down",
+            plan: "plan.sit_down",
             priority: 0,
         ),
     ],

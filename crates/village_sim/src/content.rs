@@ -84,9 +84,44 @@ pub(crate) fn default_urgent_at() -> u8 {
     u8::MAX
 }
 
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+/// The six things a body wants. Each is a bounded scalar rising towards
+/// discomfort, so a higher value always means a more pressing need.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
 pub enum NeedKind {
+    Hunger,
+    Energy,
     Toilet,
+    Hygiene,
+    Warmth,
+    Comfort,
+}
+
+impl NeedKind {
+    /// The player-facing name of the need.
+    #[must_use]
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Hunger => "hunger",
+            Self::Energy => "tiredness",
+            Self::Toilet => "toilet",
+            Self::Hygiene => "grubbiness",
+            Self::Warmth => "cold",
+            Self::Comfort => "discomfort",
+        }
+    }
+
+    /// How the client narrates pursuing it.
+    #[must_use]
+    pub fn intention_label(self) -> &'static str {
+        match self {
+            Self::Hunger => "Find something to eat",
+            Self::Energy => "Get some rest",
+            Self::Toilet => "Use toilet",
+            Self::Hygiene => "Get clean",
+            Self::Warmth => "Warm up",
+            Self::Comfort => "Sit down",
+        }
+    }
 }
 
 /// All people definitions loaded for one scenario.
@@ -393,6 +428,11 @@ pub struct ObjectSlotDefinition {
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct ObjectAffordanceDefinition {
     pub id: DefinitionId,
+    /// The need this answers and how much of it this use relieves. Authored
+    /// here so a bed becomes restful by editing content, never by teaching the
+    /// simulation which fixture serves which appetite.
+    #[serde(default)]
+    pub recovers: Option<NeedRecoveryDefinition>,
     /// How this interaction is offered to the player, as a verb phrase — "Use
     /// the toilet", "Order a drink". Authored here because player-facing prose
     /// never belongs in simulation logic.
@@ -401,6 +441,15 @@ pub struct ObjectAffordanceDefinition {
     pub slot: DefinitionId,
     pub capability: Capability,
     pub duration_ticks: u8,
+}
+
+/// What using something does for a need.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct NeedRecoveryDefinition {
+    pub need: NeedKind,
+    /// How far the need falls on completion. Saturating, so over-generous
+    /// authoring simply satisfies it rather than wrapping.
+    pub amount: u8,
 }
 
 /// An object instance placed in the authored map.
@@ -474,7 +523,14 @@ impl ScenarioContent {
         let map = load_ron(content_root.join("maps/cottage.ron"))?;
         let objects = load_ron(content_root.join("objects/cottage.ron"))?;
         let conducts = vec![load_ron(content_root.join("conducts/human.ron"))?];
-        let plans = vec![load_ron(content_root.join("plans/toilet_need.ron"))?];
+        let plans = vec![
+            load_ron(content_root.join("plans/toilet_need.ron"))?,
+            load_ron(content_root.join("plans/make_a_meal.ron"))?,
+            load_ron(content_root.join("plans/sleep.ron"))?,
+            load_ron(content_root.join("plans/wash.ron"))?,
+            load_ron(content_root.join("plans/warm_up.ron"))?,
+            load_ron(content_root.join("plans/sit_down.ron"))?,
+        ];
         let social_outcomes = load_ron(content_root.join("social/outcomes.ron"))?;
         Ok(Self {
             scenario,
@@ -505,7 +561,14 @@ impl ScenarioContent {
             map: embedded!("maps/cottage.ron"),
             objects: embedded!("objects/cottage.ron"),
             conducts: vec![embedded!("conducts/human.ron")],
-            plans: vec![embedded!("plans/toilet_need.ron")],
+            plans: vec![
+                embedded!("plans/toilet_need.ron"),
+                embedded!("plans/make_a_meal.ron"),
+                embedded!("plans/sleep.ron"),
+                embedded!("plans/wash.ron"),
+                embedded!("plans/warm_up.ron"),
+                embedded!("plans/sit_down.ron"),
+            ],
             social_outcomes: embedded!("social/outcomes.ron"),
         })
     }
@@ -600,13 +663,16 @@ pub enum ContentError {
         person: DefinitionId,
         conduct: DefinitionId,
     },
-    #[error("conduct {conduct:?} has no Human toilet method")]
-    MissingToiletMethod { conduct: DefinitionId },
-    #[error("conduct {conduct:?} references missing toilet plan {plan:?}")]
-    MissingToiletPlan {
+    #[error("person {person:?} needs {need:?}, but no conduct method answers it")]
+    NoPlanAnswersNeed {
+        person: DefinitionId,
+        need: NeedKind,
+    },
+    #[error("conduct {conduct:?} references missing plan {plan:?}")]
+    MissingNeedPlan {
         conduct: DefinitionId,
         plan: DefinitionId,
     },
-    #[error("toilet plan {plan:?} names an invalid object affordance")]
-    InvalidToiletPlan { plan: DefinitionId },
+    #[error("plan {plan:?} names an object or affordance that does not exist")]
+    InvalidNeedPlan { plan: DefinitionId },
 }

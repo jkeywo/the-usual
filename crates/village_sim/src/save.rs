@@ -62,10 +62,10 @@ pub struct CottageSave {
     pub(crate) go_to: BTreeMap<SimId, GoToState>,
     pub(crate) use_requests: Vec<UseRequest>,
     pub(crate) active_object_uses: BTreeMap<SimId, ActiveObjectUse>,
-    pub(crate) toilet_needs: BTreeMap<SimId, ToiletNeedState>,
-    pub(crate) autonomous_toilet_plans: BTreeMap<SimId, ToiletPlan>,
-    pub(crate) autonomous_toilet_intentions: BTreeSet<SimId>,
-    pub(crate) urgent_toilet_intentions: BTreeSet<SimId>,
+    pub(crate) needs: Vec<(SimId, NeedKind, NeedState)>,
+    pub(crate) need_plans: Vec<(SimId, NeedKind, NeedPlan)>,
+    pub(crate) intentions: BTreeMap<SimId, NeedKind>,
+    pub(crate) urgent_intentions: BTreeSet<SimId>,
 
     pub(crate) player_tasks: BTreeMap<PlayerTaskId, PlayerTaskState>,
     pub(crate) player_task_queue: BTreeMap<SimId, Vec<QueuedPlayerTask>>,
@@ -176,10 +176,18 @@ impl Simulation {
             go_to: self.go_to.clone(),
             use_requests: self.use_requests.clone(),
             active_object_uses: self.active_object_uses.clone(),
-            toilet_needs: self.toilet_needs.clone(),
-            autonomous_toilet_plans: self.autonomous_toilet_plans.clone(),
-            autonomous_toilet_intentions: self.autonomous_toilet_intentions.clone(),
-            urgent_toilet_intentions: self.urgent_toilet_intentions.clone(),
+            needs: self
+                .needs
+                .iter()
+                .map(|((resident, kind), state)| (*resident, *kind, state.clone()))
+                .collect(),
+            need_plans: self
+                .need_plans
+                .iter()
+                .map(|((resident, kind), plan)| (*resident, *kind, plan.clone()))
+                .collect(),
+            intentions: self.intentions.clone(),
+            urgent_intentions: self.urgent_intentions.clone(),
             player_tasks: self.player_tasks.clone(),
             player_task_queue: self
                 .player_task_queue
@@ -268,10 +276,18 @@ impl Simulation {
         simulation.go_to = save.go_to;
         simulation.use_requests = save.use_requests;
         simulation.active_object_uses = save.active_object_uses;
-        simulation.toilet_needs = save.toilet_needs;
-        simulation.autonomous_toilet_plans = save.autonomous_toilet_plans;
-        simulation.autonomous_toilet_intentions = save.autonomous_toilet_intentions;
-        simulation.urgent_toilet_intentions = save.urgent_toilet_intentions;
+        simulation.needs = save
+            .needs
+            .into_iter()
+            .map(|(resident, kind, state)| ((resident, kind), state))
+            .collect();
+        simulation.need_plans = save
+            .need_plans
+            .into_iter()
+            .map(|(resident, kind, plan)| ((resident, kind), plan))
+            .collect();
+        simulation.intentions = save.intentions;
+        simulation.urgent_intentions = save.urgent_intentions;
         simulation.player_tasks = save.player_tasks;
         simulation.player_task_queue = save
             .player_task_queue

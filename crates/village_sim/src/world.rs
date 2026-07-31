@@ -117,7 +117,7 @@ pub(crate) struct ActiveObjectUse {
 }
 
 #[derive(Clone, Debug, serde::Deserialize, serde::Serialize)]
-pub(crate) struct ToiletNeedState {
+pub(crate) struct NeedState {
     pub(crate) value: u8,
     pub(crate) decay_per_tick: u8,
     pub(crate) activate_at: u8,
@@ -127,7 +127,7 @@ pub(crate) struct ToiletNeedState {
 }
 
 #[derive(Clone, Debug, serde::Deserialize, serde::Serialize)]
-pub(crate) struct ToiletPlan {
+pub(crate) struct NeedPlan {
     pub(crate) object: DefinitionId,
     pub(crate) affordance: DefinitionId,
     pub(crate) priority: i32,
