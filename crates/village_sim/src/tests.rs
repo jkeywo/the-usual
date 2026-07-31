@@ -97,6 +97,7 @@ fn add_non_toilet_object(simulation: &mut Simulation) -> DefinitionId {
             id: id.clone(),
             display_name: "The sink".to_owned(),
             object_type: DefinitionId::new("object_type.sink"),
+            stocks: Vec::new(),
             solid: false,
             position: TilePosition {
                 place: 0,
@@ -979,6 +980,125 @@ fn a_far_more_pressing_need_still_overrides_what_somebody_started() {
         simulation.intention(resident),
         Some(DefinitionId::new("intention.relieve_yourself"))
     );
+}
+
+#[test]
+fn somebody_hungry_cooks_the_best_thing_the_larder_can_supply() {
+    let mut simulation = load_simulation();
+    let resident = SimId(2);
+    let larder = DefinitionId::new("object.cottage_larder");
+    hold_needs_at_bay(&mut simulation, resident);
+    simulation.set_need(resident, NeedKind::Hunger, 90);
+
+    for _ in 0..400 {
+        simulation.advance_tick();
+        if simulation.need(resident, NeedKind::Hunger).unwrap_or(255) < 30 {
+            break;
+        }
+    }
+
+    // Pasta is the best thing in, so pasta is what gets made — and the cheese
+    // goes in with it, because it was there.
+    assert!(simulation.event_ledger().iter().any(|event| {
+        matches!(
+            &event.kind,
+            WorldEventKind::MealPrepared { recipe, extras, .. }
+                if *recipe == DefinitionId::new("recipe.supper") && *extras == 1
+        )
+    }));
+    // The ingredients came out of the cupboard.
+    assert_eq!(
+        simulation.stock_of(&larder, &DefinitionId::new("item.pasta")),
+        1
+    );
+    assert_eq!(
+        simulation.stock_of(&larder, &DefinitionId::new("item.cheese")),
+        0
+    );
+    // And it was eaten rather than carried about.
+    assert!(simulation.carrying(resident).is_none());
+}
+
+#[test]
+fn an_empty_cupboard_sends_somebody_to_the_next_best_thing() {
+    let mut content = ScenarioContent::load_cottage_arrival(content_root()).expect("fixture loads");
+    // Clear out everything a proper supper needs, leaving only bread.
+    for object in &mut content.objects.objects {
+        if object.id == DefinitionId::new("object.cottage_larder") {
+            object
+                .stocks
+                .retain(|stack| stack.item == DefinitionId::new("item.bread"));
+        }
+    }
+    let mut simulation = Simulation::from_content(content).expect("fixture resolves");
+    let resident = SimId(2);
+    hold_needs_at_bay(&mut simulation, resident);
+    simulation.set_need(resident, NeedKind::Hunger, 90);
+
+    for _ in 0..400 {
+        simulation.advance_tick();
+        if simulation.need(resident, NeedKind::Hunger).unwrap_or(255) < 50 {
+            break;
+        }
+    }
+
+    // The conduct stack passes over the supper it cannot make and falls to
+    // toast — somebody makes toast because there is bread.
+    assert!(simulation.event_ledger().iter().any(|event| {
+        matches!(
+            &event.kind,
+            WorldEventKind::MealPrepared { recipe, .. }
+                if *recipe == DefinitionId::new("recipe.toast")
+        )
+    }));
+    assert!(!simulation.event_ledger().iter().any(|event| {
+        matches!(
+            &event.kind,
+            WorldEventKind::MealPrepared { recipe, .. }
+                if *recipe == DefinitionId::new("recipe.supper")
+        )
+    }));
+}
+
+#[test]
+fn cheese_makes_it_a_better_supper() {
+    // The same dish answers more hunger when the optional ingredient was in.
+    let with_cheese = hunger_answered_by_supper(true);
+    let without = hunger_answered_by_supper(false);
+    assert!(
+        with_cheese > without,
+        "cheese should make it a better supper: {with_cheese} vs {without}"
+    );
+}
+
+/// Runs one supper and reports how much hunger it answered.
+fn hunger_answered_by_supper(cheese: bool) -> u8 {
+    let mut content = ScenarioContent::load_cottage_arrival(content_root()).expect("fixture loads");
+    for object in &mut content.objects.objects {
+        if object.id == DefinitionId::new("object.cottage_larder") && !cheese {
+            object
+                .stocks
+                .retain(|stack| stack.item != DefinitionId::new("item.cheese"));
+        }
+    }
+    let mut simulation = Simulation::from_content(content).expect("fixture resolves");
+    let resident = SimId(2);
+    hold_needs_at_bay(&mut simulation, resident);
+    simulation.set_need(resident, NeedKind::Hunger, 90);
+
+    for _ in 0..400 {
+        simulation.advance_tick();
+        if let Some(WorldEventKind::NeedRecovered { value, .. }) = simulation
+            .event_ledger()
+            .iter()
+            .rev()
+            .find(|event| matches!(event.kind, WorldEventKind::NeedRecovered { .. }))
+            .map(|event| event.kind.clone())
+        {
+            return 90 - value.min(90);
+        }
+    }
+    0
 }
 
 #[test]

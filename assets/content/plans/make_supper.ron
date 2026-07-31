@@ -1,0 +1,8 @@
+(
+    id: "plan.make_supper",
+    priority: 0,
+    steps: [
+        Prepare(recipe: "recipe.supper"),
+        Consume,
+    ],
+)

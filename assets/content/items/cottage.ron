@@ -1,0 +1,15 @@
+// Ordinary supplies. Generic stacks, kept in cupboards — nothing here needs a
+// history of its own, which is why none of them is a world entity.
+(
+    items: [
+        (id: "item.bread", display_name: "Bread"),
+        (id: "item.teabag", display_name: "Teabags"),
+        (id: "item.milk", display_name: "Milk"),
+        (id: "item.pasta", display_name: "Pasta"),
+        (id: "item.sauce", display_name: "A jar of tomato sauce"),
+        (id: "item.cheese", display_name: "Cheese"),
+        (id: "item.tea", display_name: "A cup of tea"),
+        (id: "item.toast", display_name: "Toast"),
+        (id: "item.supper", display_name: "A plate of pasta"),
+    ],
+)

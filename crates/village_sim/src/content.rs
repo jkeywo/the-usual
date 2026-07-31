@@ -124,6 +124,54 @@ impl NeedKind {
     }
 }
 
+/// A kind of supply. Stacks of these live in cupboards; a person carries at
+/// most one at a time.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct ItemDefinition {
+    pub id: DefinitionId,
+    pub display_name: String,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct ItemsAsset {
+    pub items: Vec<ItemDefinition>,
+}
+
+/// How much of one supply a recipe wants.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct IngredientDefinition {
+    pub item: DefinitionId,
+    pub count: u8,
+    /// Used when it is there and skipped when it is not. An optional
+    /// ingredient raises the quality of the result rather than gating it, so a
+    /// bare cupboard still feeds the household.
+    #[serde(default)]
+    pub optional: bool,
+}
+
+/// Something that can be made.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct RecipeDefinition {
+    pub id: DefinitionId,
+    pub display_name: String,
+    /// The fixture it is made at.
+    pub tool: DefinitionId,
+    pub ingredients: Vec<IngredientDefinition>,
+    /// What comes out, and how long the making takes.
+    pub output: DefinitionId,
+    pub duration_ticks: u8,
+    /// What the result answers, at plain quality. Each optional ingredient
+    /// actually used adds `quality_bonus` to it.
+    pub recovers: NeedRecoveryDefinition,
+    #[serde(default)]
+    pub quality_bonus: u8,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct RecipesAsset {
+    pub recipes: Vec<RecipeDefinition>,
+}
+
 /// One point on an authored utility curve.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct CurvePoint {
@@ -558,6 +606,16 @@ pub struct SmartObjectDefinition {
     pub solid: bool,
     pub slots: Vec<ObjectSlotDefinition>,
     pub affordances: Vec<ObjectAffordanceDefinition>,
+    /// Supplies kept here. A fixture with stocks is a cupboard.
+    #[serde(default)]
+    pub stocks: Vec<ItemStackDefinition>,
+}
+
+/// A quantity of one supply sitting in a container.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct ItemStackDefinition {
+    pub item: DefinitionId,
+    pub count: u8,
 }
 
 /// All smart object instances loaded for one scenario.
@@ -598,6 +656,11 @@ pub struct ConductMethodDefinition {
     pub slot: DefinitionId,
     pub plan: DefinitionId,
     pub priority: i32,
+    /// A recipe this way of doing things depends on. The stack passes over
+    /// the method when the cupboards cannot supply it, which is how somebody
+    /// makes toast because there is bread rather than because a plan said so.
+    #[serde(default)]
+    pub needs_recipe: Option<DefinitionId>,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -626,6 +689,11 @@ pub enum PlanStep {
     /// Ask the conduct stack how this person does a thing, resolved at the
     /// moment the step runs rather than at load.
     Conduct { slot: DefinitionId },
+    /// Make something at its tool, consuming ingredients from a cupboard in
+    /// the same place and leaving the cook carrying the result.
+    Prepare { recipe: DefinitionId },
+    /// Eat or otherwise use up whatever is being carried.
+    Consume,
 }
 
 /// The content required to construct a scenario runner.
@@ -639,6 +707,8 @@ pub struct ScenarioContent {
     pub plans: Vec<PlanAsset>,
     pub social_outcomes: SocialOutcomesAsset,
     pub intentions: IntentionsAsset,
+    pub items: ItemsAsset,
+    pub recipes: RecipesAsset,
 }
 
 impl ScenarioContent {
@@ -659,10 +729,15 @@ impl ScenarioContent {
             load_ron(content_root.join("plans/warm_up.ron"))?,
             load_ron(content_root.join("plans/sit_down.ron"))?,
             load_ron(content_root.join("plans/attend_the_quiz.ron"))?,
+            load_ron(content_root.join("plans/make_tea.ron"))?,
+            load_ron(content_root.join("plans/make_toast.ron"))?,
+            load_ron(content_root.join("plans/make_supper.ron"))?,
             load_ron(content_root.join("plans/have_a_drink.ron"))?,
         ];
         let social_outcomes = load_ron(content_root.join("social/outcomes.ron"))?;
         let intentions = load_ron(content_root.join("intentions/cottage.ron"))?;
+        let items = load_ron(content_root.join("items/cottage.ron"))?;
+        let recipes = load_ron(content_root.join("recipes/cottage.ron"))?;
         Ok(Self {
             scenario,
             people,
@@ -672,6 +747,8 @@ impl ScenarioContent {
             plans,
             social_outcomes,
             intentions,
+            items,
+            recipes,
         })
     }
 
@@ -701,10 +778,15 @@ impl ScenarioContent {
                 embedded!("plans/warm_up.ron"),
                 embedded!("plans/sit_down.ron"),
                 embedded!("plans/attend_the_quiz.ron"),
+                embedded!("plans/make_tea.ron"),
+                embedded!("plans/make_toast.ron"),
+                embedded!("plans/make_supper.ron"),
                 embedded!("plans/have_a_drink.ron"),
             ],
             social_outcomes: embedded!("social/outcomes.ron"),
             intentions: embedded!("intentions/cottage.ron"),
+            items: embedded!("items/cottage.ron"),
+            recipes: embedded!("recipes/cottage.ron"),
         })
     }
 }

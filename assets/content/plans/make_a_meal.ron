@@ -1,7 +1,9 @@
+// Answering hunger is asking how, not doing one fixed thing. The conduct
+// stack picks whichever way the cupboards can actually supply.
 (
     id: "plan.make_a_meal",
     priority: 0,
     steps: [
-        Use(object: "object.cottage_stove", affordance: "affordance.make_a_meal"),
+        Conduct(slot: "conduct.cook"),
     ],
 )

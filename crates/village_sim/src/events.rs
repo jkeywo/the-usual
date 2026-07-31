@@ -82,6 +82,17 @@ pub enum WorldEventKind {
         participant: SimId,
         witnessed_by: Vec<SimId>,
     },
+    /// Somebody made something. `extras` counts the optional ingredients that
+    /// happened to be in, which is what made it a better one.
+    MealPrepared {
+        cook: SimId,
+        recipe: DefinitionId,
+        extras: u8,
+    },
+    MealEaten {
+        eater: SimId,
+        item: DefinitionId,
+    },
     /// A committed resident reached the pub for the quiz.
     QuizArrived {
         resident: SimId,

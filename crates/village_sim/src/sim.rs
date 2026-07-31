@@ -52,6 +52,16 @@ pub struct Simulation {
     /// Tiles filled by solid furniture. Held separately from `objects` because
     /// walkability is asked on every step of every path.
     pub(crate) solid_tiles: BTreeSet<TilePosition>,
+    /// What each cupboard currently holds. Stocks live here rather than on the
+    /// object definition because they are state, not content: they run down.
+    pub(crate) stocks: BTreeMap<DefinitionId, BTreeMap<DefinitionId, u8>>,
+    /// What each resident is carrying. One thing at a time.
+    pub(crate) carrying: BTreeMap<SimId, DefinitionId>,
+    /// How much the thing somebody is carrying will answer, once the optional
+    /// ingredients that went in are counted.
+    pub(crate) cooking_quality: BTreeMap<SimId, u8>,
+    pub(crate) recipe_definitions: BTreeMap<DefinitionId, RecipeDefinition>,
+    pub(crate) item_definitions: BTreeMap<DefinitionId, ItemDefinition>,
     pub(crate) occupancy: BTreeMap<TilePosition, SimId>,
     pub(crate) portal_occupancy: BTreeMap<DefinitionId, SimId>,
     pub(crate) go_to: BTreeMap<SimId, GoToState>,
@@ -298,6 +308,23 @@ impl Simulation {
         let conducts_list = content.conducts.clone();
         let plans_list = content.plans.clone();
 
+        // Stocks are state rather than content: they run down, so they are
+        // lifted out of the authored objects once at load.
+        let initial_stocks = objects
+            .values()
+            .filter(|object| !object.stocks.is_empty())
+            .map(|object| {
+                (
+                    object.id.clone(),
+                    object
+                        .stocks
+                        .iter()
+                        .map(|stack| (stack.item.clone(), stack.count))
+                        .collect(),
+                )
+            })
+            .collect::<BTreeMap<_, BTreeMap<_, _>>>();
+
         let mut simulation = Self {
             world: World::new(),
             seed: content.scenario.seed,
@@ -323,6 +350,13 @@ impl Simulation {
             map: content.map,
             objects,
             solid_tiles,
+            stocks: initial_stocks,
+            carrying: BTreeMap::new(),
+            cooking_quality: BTreeMap::new(),
+            recipe_definitions: index_definitions(&content.recipes.recipes, |recipe| {
+                recipe.id.clone()
+            }),
+            item_definitions: index_definitions(&content.items.items, |item| item.id.clone()),
             occupancy: BTreeMap::new(),
             portal_occupancy: BTreeMap::new(),
             go_to: BTreeMap::new(),
@@ -439,6 +473,7 @@ impl Simulation {
                 SmartObjectDefinition {
                     id: person.id.clone(),
                     display_name: person.display_name.clone(),
+                    stocks: Vec::new(),
                     object_type: DefinitionId::new(PERSON_OBJECT_TYPE),
                     // A person is never solid: live tile occupancy already
                     // keeps two people off one tile, and marking them solid
@@ -1908,7 +1943,7 @@ impl Simulation {
             .and_then(|affordance| affordance.recovers)
     }
 
-    fn recover_need(&mut self, resident: SimId, recovery: NeedRecoveryDefinition) {
+    pub(crate) fn recover_need(&mut self, resident: SimId, recovery: NeedRecoveryDefinition) {
         let Some(value) = self.needs.get_mut(&(resident, recovery.need)).map(|need| {
             need.value = need.value.saturating_sub(recovery.amount);
             need.value
@@ -2050,7 +2085,7 @@ impl Simulation {
             .0 = destination;
     }
 
-    fn emit(&mut self, kind: WorldEventKind) {
+    pub(crate) fn emit(&mut self, kind: WorldEventKind) {
         let event = WorldEvent {
             tick: self.tick,
             kind,

@@ -1,0 +1,51 @@
+// What the household can make, and what it takes.
+//
+// Optional ingredients are used when they are there and skipped when they are
+// not: they raise the quality of the result rather than deciding whether it
+// can be made at all. A nearly bare cupboard still feeds people — it just
+// feeds them worse, which is the ordinary domestic texture rather than a
+// failure state.
+(
+    recipes: [
+        (
+            id: "recipe.tea",
+            display_name: "a cup of tea",
+            tool: "object.cottage_stove",
+            ingredients: [
+                (item: "item.teabag", count: 1),
+                (item: "item.milk", count: 1, optional: true),
+            ],
+            output: "item.tea",
+            duration_ticks: 4,
+            recovers: (need: Hunger, amount: 25),
+            quality_bonus: 10,
+        ),
+        (
+            id: "recipe.toast",
+            display_name: "toast",
+            tool: "object.cottage_stove",
+            ingredients: [
+                (item: "item.bread", count: 1),
+            ],
+            output: "item.toast",
+            duration_ticks: 6,
+            recovers: (need: Hunger, amount: 45),
+            quality_bonus: 0,
+        ),
+        // The proper supper, and the one worth having cheese in.
+        (
+            id: "recipe.supper",
+            display_name: "pasta with tomato sauce",
+            tool: "object.cottage_stove",
+            ingredients: [
+                (item: "item.pasta", count: 1),
+                (item: "item.sauce", count: 1),
+                (item: "item.cheese", count: 1, optional: true),
+            ],
+            output: "item.supper",
+            duration_ticks: 12,
+            recovers: (need: Hunger, amount: 80),
+            quality_bonus: 20,
+        ),
+    ],
+)

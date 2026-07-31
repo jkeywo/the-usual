@@ -27,6 +27,25 @@
                 ),
             ],
         ),
+        // The larder. A cupboard rather than a fixture with a use: it is what
+        // the recipes draw on, and what runs out.
+        (
+            id: "object.cottage_larder",
+            display_name: "The larder",
+            solid: true,
+            object_type: "object_type.larder",
+            position: (place: 0, x: 4, y: 10),
+            slots: [],
+            affordances: [],
+            stocks: [
+                (item: "item.bread", count: 4),
+                (item: "item.teabag", count: 8),
+                (item: "item.milk", count: 3),
+                (item: "item.pasta", count: 2),
+                (item: "item.sauce", count: 2),
+                (item: "item.cheese", count: 1),
+            ],
+        ),
         // The kitchen, along the back of the left-hand room.
         (
             id: "object.cottage_kitchen_sink",

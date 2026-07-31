@@ -1,0 +1,8 @@
+(
+    id: "plan.make_toast",
+    priority: 0,
+    steps: [
+        Prepare(recipe: "recipe.toast"),
+        Consume,
+    ],
+)

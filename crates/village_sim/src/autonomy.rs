@@ -188,6 +188,16 @@ impl Simulation {
                     .methods
                     .iter()
                     .filter(|method| method.slot == *slot)
+                    // A method that depends on a recipe is passed over when
+                    // the cupboards cannot supply it, which is how somebody
+                    // makes toast because there is bread rather than because
+                    // a plan said so.
+                    .filter(|method| {
+                        method
+                            .needs_recipe
+                            .as_ref()
+                            .is_none_or(|recipe| self.can_prepare(resident, recipe))
+                    })
                     .map(move |method| (conduct.layer, method.priority, method.plan.clone()))
             })
             .max_by(|left, right| left.0.cmp(&right.0).then(left.1.cmp(&right.1)))
@@ -271,6 +281,54 @@ impl Simulation {
                         continue;
                     }
                     return;
+                }
+                PlanStep::Prepare { recipe } => {
+                    let Some(definition) = self.recipe_definitions.get(&recipe).cloned() else {
+                        self.active_plans.remove(&resident);
+                        return;
+                    };
+                    // Making something is standing at its tool for a while,
+                    // so it runs through the ordinary use machinery.
+                    let settled = self.step_is_settled(resident, state, |simulation| {
+                        let Some(target) = simulation
+                            .objects
+                            .get(&definition.tool)
+                            .map(|object| object.position)
+                        else {
+                            return;
+                        };
+                        let Some(destination) = simulation.use_approach_tile(resident, target)
+                        else {
+                            return;
+                        };
+                        let band = simulation.plan_band(resident);
+                        let priority = simulation.plan_priority(resident);
+                        if simulation.resident_position(resident) != Some(destination) {
+                            simulation.begin_go_to_banded(
+                                resident,
+                                destination,
+                                priority,
+                                band,
+                                None,
+                            );
+                            return;
+                        }
+                        simulation.begin_cooking(resident, &definition);
+                    });
+                    if settled {
+                        if self.carrying.contains_key(&resident) {
+                            self.advance_step(resident);
+                            continue;
+                        }
+                        self.restart_step(resident);
+                        continue;
+                    }
+                    return;
+                }
+                PlanStep::Consume => {
+                    self.consume_carried(resident);
+                    self.advance_step(resident);
+                    continue;
                 }
                 PlanStep::Use { object, affordance } => {
                     let settled = self.step_is_settled(resident, state, |simulation| {
@@ -477,6 +535,131 @@ impl Simulation {
             .collect::<Vec<_>>();
         scored.sort_by(|left, right| right.1.cmp(&left.1).then(left.0.cmp(&right.0)));
         scored
+    }
+}
+
+impl Simulation {
+    /// A cupboard in the same place as a resident that can supply an amount of
+    /// something. Supplies are fetched from where the cook is, so a larder in
+    /// another building is no use to them.
+    fn cupboard_with(
+        &self,
+        resident: SimId,
+        item: &DefinitionId,
+        count: u8,
+    ) -> Option<DefinitionId> {
+        let here = self.resident_position(resident)?.place;
+        self.stocks
+            .iter()
+            .filter(|(cupboard, _)| {
+                self.objects
+                    .get(*cupboard)
+                    .is_some_and(|object| object.position.place == here)
+            })
+            .find(|(_, held)| held.get(item).is_some_and(|held| *held >= count))
+            .map(|(cupboard, _)| cupboard.clone())
+    }
+
+    /// Whether a recipe's required ingredients are to hand. Optional ones are
+    /// not consulted: they change how good the result is, not whether it can
+    /// be made.
+    #[must_use]
+    pub fn can_prepare(&self, resident: SimId, recipe: &DefinitionId) -> bool {
+        let Some(definition) = self.recipe_definitions.get(recipe) else {
+            return false;
+        };
+        definition
+            .ingredients
+            .iter()
+            .filter(|ingredient| !ingredient.optional)
+            .all(|ingredient| {
+                self.cupboard_with(resident, &ingredient.item, ingredient.count)
+                    .is_some()
+            })
+    }
+
+    /// Takes the ingredients out of the cupboards and starts the cooking. Any
+    /// optional ingredient that happens to be in goes in, and each one that
+    /// does raises the quality of what comes out.
+    pub(crate) fn begin_cooking(&mut self, resident: SimId, recipe: &RecipeDefinition) {
+        let mut taken = Vec::new();
+        let mut extras = 0_u8;
+        for ingredient in &recipe.ingredients {
+            let Some(cupboard) = self.cupboard_with(resident, &ingredient.item, ingredient.count)
+            else {
+                if ingredient.optional {
+                    continue;
+                }
+                // A required ingredient has gone since the plan was chosen.
+                return;
+            };
+            taken.push((cupboard, ingredient.item.clone(), ingredient.count));
+            if ingredient.optional {
+                extras = extras.saturating_add(1);
+            }
+        }
+        for (cupboard, item, count) in taken {
+            if let Some(held) = self
+                .stocks
+                .get_mut(&cupboard)
+                .and_then(|held| held.get_mut(&item))
+            {
+                *held = held.saturating_sub(count);
+            }
+        }
+        self.carrying.insert(resident, recipe.output.clone());
+        self.cooking_quality.insert(
+            resident,
+            recipe
+                .recovers
+                .amount
+                .saturating_add(recipe.quality_bonus.saturating_mul(extras)),
+        );
+        self.emit(WorldEventKind::MealPrepared {
+            cook: resident,
+            recipe: recipe.id.clone(),
+            extras,
+        });
+    }
+
+    /// Eats whatever is being carried, answering the need its recipe named by
+    /// however much the cooking turned out to be worth.
+    pub(crate) fn consume_carried(&mut self, resident: SimId) {
+        let Some(item) = self.carrying.remove(&resident) else {
+            return;
+        };
+        let amount = self.cooking_quality.remove(&resident).unwrap_or(0);
+        let need = self
+            .recipe_definitions
+            .values()
+            .find(|recipe| recipe.output == item)
+            .map(|recipe| recipe.recovers.need);
+        if let Some(need) = need {
+            self.recover_need(resident, NeedRecoveryDefinition { need, amount });
+        }
+        self.emit(WorldEventKind::MealEaten {
+            eater: resident,
+            item,
+        });
+    }
+
+    /// What a resident is carrying, for the status card.
+    #[must_use]
+    pub fn carrying(&self, resident: SimId) -> Option<&str> {
+        let item = self.carrying.get(&resident)?;
+        self.item_definitions
+            .get(item)
+            .map(|item| item.display_name.as_str())
+    }
+
+    /// What a cupboard currently holds, in a stable order.
+    #[must_use]
+    pub fn stock_of(&self, cupboard: &DefinitionId, item: &DefinitionId) -> u8 {
+        self.stocks
+            .get(cupboard)
+            .and_then(|held| held.get(item))
+            .copied()
+            .unwrap_or(0)
     }
 }
 

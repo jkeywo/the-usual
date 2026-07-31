@@ -344,6 +344,22 @@ entities:
       summary: A trait that changes how fast someone forgets is authored as an integer numerator and denominator, and decay is computed in integer arithmetic. Floating point would make the rate at which a village grudge fades depend on the machine it faded on, and that rate is carried in a save — a difference of one ulp is a save that reloads into a subtly different evening. The fleet reaches the same conclusion elsewhere, which is why vellum's scripting is configured without floats at all.
       references: [personal-traits, episodic-memory, active-plan-save-load]
 
+  - decision: a-conduct-passes-over-what-it-cannot-cook
+    core:
+      status: accepted
+      confidence: confirmed
+      title: The First Precondition Is Having the Ingredients
+      summary: "A conduct method may name the recipe it depends on, and the stack skips it when the larder cannot supply it. This is the only precondition in the system and it is deliberate: without it a resident makes the same meal forever and an empty cupboard changes nothing, which drains the point out of having ingredients at all. General preconditions over arbitrary world state stay deferred with the rest of HTN planning; this is the narrow case that recipes cannot do without."
+      references: [recipes, conduct-resolution, plan-library]
+
+  - decision: optional-ingredients-set-quality
+    core:
+      status: accepted
+      confidence: confirmed
+      title: Cheese Makes It a Better Supper
+      summary: "An optional ingredient is used when it is there and skipped when it is not, and its presence raises the quality of what comes out rather than gating whether the dish can be made. Quality then colours how much of a need the meal answers. This keeps a nearly bare cupboard playable — the household still eats — while making a well-stocked one visibly better, which is the ordinary domestic texture the game is about rather than a failure state."
+      references: [recipes, bodily-needs, setting-direction]
+
   - decision: one-scored-set-of-intentions
     core:
       status: accepted

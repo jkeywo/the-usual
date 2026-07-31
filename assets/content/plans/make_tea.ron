@@ -1,0 +1,8 @@
+(
+    id: "plan.make_tea",
+    priority: 0,
+    steps: [
+        Prepare(recipe: "recipe.tea"),
+        Consume,
+    ],
+)

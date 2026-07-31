@@ -66,6 +66,11 @@ pub struct CottageSave {
     /// The plan each resident is working through, frames and all, so a save
     /// taken mid-errand resumes the errand rather than restarting it.
     pub(crate) active_plans: BTreeMap<SimId, ActivePlan>,
+    /// Cupboards run down, so what is left in them is state and travels with
+    /// the save. Without it a restored village cooks from a full larder.
+    pub(crate) stocks: Vec<(DefinitionId, Vec<(DefinitionId, u8)>)>,
+    pub(crate) carrying: BTreeMap<SimId, DefinitionId>,
+    pub(crate) cooking_quality: BTreeMap<SimId, u8>,
     pub(crate) urgent_intentions: BTreeSet<SimId>,
 
     pub(crate) player_tasks: BTreeMap<PlayerTaskId, PlayerTaskState>,
@@ -183,6 +188,20 @@ impl Simulation {
                 .map(|((resident, kind), state)| (*resident, *kind, state.clone()))
                 .collect(),
             active_plans: self.active_plans.clone(),
+            stocks: self
+                .stocks
+                .iter()
+                .map(|(cupboard, held)| {
+                    (
+                        cupboard.clone(),
+                        held.iter()
+                            .map(|(item, count)| (item.clone(), *count))
+                            .collect(),
+                    )
+                })
+                .collect(),
+            carrying: self.carrying.clone(),
+            cooking_quality: self.cooking_quality.clone(),
             urgent_intentions: self.urgent_intentions.clone(),
             player_tasks: self.player_tasks.clone(),
             player_task_queue: self
@@ -278,6 +297,13 @@ impl Simulation {
             .map(|(resident, kind, state)| ((resident, kind), state))
             .collect();
         simulation.active_plans = save.active_plans;
+        simulation.stocks = save
+            .stocks
+            .into_iter()
+            .map(|(cupboard, held)| (cupboard, held.into_iter().collect()))
+            .collect();
+        simulation.carrying = save.carrying;
+        simulation.cooking_quality = save.cooking_quality;
         simulation.urgent_intentions = save.urgent_intentions;
         simulation.player_tasks = save.player_tasks;
         simulation.player_task_queue = save

@@ -17,5 +17,11 @@
         (slot: "conduct.sit_down", plan: "plan.sit_down", priority: 0),
         (slot: "conduct.attend", plan: "plan.attend_the_quiz", priority: 0),
         (slot: "conduct.have_a_drink", plan: "plan.have_a_drink", priority: 0),
+        // Three ways to feed yourself, best first. Each names the recipe it
+        // depends on, so the stack passes over the ones the larder cannot
+        // supply and somebody makes toast because there is bread.
+        (slot: "conduct.cook", plan: "plan.make_supper", priority: 20, needs_recipe: Some("recipe.supper")),
+        (slot: "conduct.cook", plan: "plan.make_toast", priority: 10, needs_recipe: Some("recipe.toast")),
+        (slot: "conduct.cook", plan: "plan.make_tea", priority: 0, needs_recipe: Some("recipe.tea")),
     ],
 )

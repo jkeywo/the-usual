@@ -99,7 +99,10 @@
             ]),
         ),
         // Anticipation, then lateness. Worth more than an ordinary appetite
-        // near the hour, but never worth more than a desperate one.
+        // near the hour, but never worth more than a desperate one. It stays
+        // at nothing until three quarters of an hour before: without that
+        // flat stretch the household set off for the pub two hours early,
+        // because a faint pull with nothing to compete against still wins.
         (
             id: "intention.attend_the_quiz",
             display_name: "Get to the quiz",
@@ -110,7 +113,9 @@
                 (input: -120, score: 150),
                 (input: 0, score: 150),
                 (input: 30, score: 90),
-                (input: 120, score: 0),
+                (input: 45, score: 20),
+                (input: 46, score: 0),
+                (input: 240, score: 0),
             ]),
             modifiers: [
                 // Going is less appealing if somebody you think poorly of will
