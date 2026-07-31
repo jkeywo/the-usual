@@ -16,3 +16,8 @@ bevy_ecs = { version = "=0.18.1" }
 ron = "0.12"
 serde = { version = "1", features = ["derive"] }
 thiserror = "2"
+# The fleet's persistence contract, pinned by rev like every other vellum
+# dependency. This rev must move together with the pasm pin in pyproject.toml
+# and the fleet-ci pin in .github/workflows/ci.yml — see AGENTS.md.
+vellum-save = { git = "https://github.com/jkeywo/vellum", rev = "186e64f724d648539c3a1f25e29307eb90e2873a" }
+vellum-digest = { git = "https://github.com/jkeywo/vellum", rev = "186e64f724d648539c3a1f25e29307eb90e2873a", features = ["ron-digest"] }

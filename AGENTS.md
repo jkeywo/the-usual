@@ -18,7 +18,7 @@ autonomous NPC.
 | Game data | RON under `assets/content/` (scenarios, people, maps, objects, conducts, plans); fs-loaded natively, embedded on wasm — a test keeps the copies in step |
 | Client media | `assets/client/` (sprites, fonts, audio) via Bevy's asset server; provenance in `assets/client/PROVENANCE.md` |
 | Architecture model | PASM — YAML spec under `pasm/spec/`, tool pinned from vellum |
-| Shared crates | none yet — `keyed_draw` is a stateless mixer, not a stream RNG; the spec'd scenario harness builds on vellum-corpus when that work happens |
+| Shared crates | `vellum-save` (the `Progress` half — versioned, self-hashed, migrating saves) and `vellum-digest` (the content fingerprint), pinned by rev. `keyed_draw` stays local: it is a stateless mixer, not a stream RNG. The spec'd scenario harness builds on vellum-corpus when that work happens |
 | CI | fleet-ci caller (`.github/workflows/ci.yml`) → pasm gates, clippy `-D warnings`, tests, Trunk build, Pages deploy |
 
 ## Module map
@@ -76,7 +76,9 @@ trunk build --release              # CI ships this with --public-url /the-usual/
 
 ## Vellum — the shared foundation
 
-This repo pins vellum by rev in `pyproject.toml` (pasm) and the `uses:` line
-of `.github/workflows/ci.yml`. A vellum bump PR aligns both and touches
-nothing else. Local override etiquette: vellum `docs/handbook/local-dev.md` —
-never committed active.
+This repo pins vellum by rev in **three** places, and a bump moves all of them
+together: `pyproject.toml` (pasm), the `uses:` line of
+`.github/workflows/ci.yml` (fleet-ci), and `[workspace.dependencies]` in
+`Cargo.toml` (`vellum-save`, `vellum-digest`). A vellum bump PR aligns the
+three and touches nothing else. Local override etiquette: vellum
+`docs/handbook/local-dev.md` — never committed active.

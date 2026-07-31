@@ -12,3 +12,8 @@ bevy_ecs.workspace = true
 ron.workspace = true
 serde.workspace = true
 thiserror.workspace = true
+# `Progress`, `encode` and `decode` only. Where the bytes are kept is the
+# client's business, so no storage backend feature is enabled here and the
+# simulation stays free of the filesystem.
+vellum-save.workspace = true
+vellum-digest.workspace = true

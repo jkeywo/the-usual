@@ -32,7 +32,7 @@ wheels = [
 [[package]]
 name = "pasm"
 version = "0.1.0"
-source = { git = "https://github.com/jkeywo/vellum?subdirectory=pasm&rev=ece24ad86fa384d12279105f94f089da180f9d89#ece24ad86fa384d12279105f94f089da180f9d89" }
+source = { git = "https://github.com/jkeywo/vellum?subdirectory=pasm&rev=186e64f724d648539c3a1f25e29307eb90e2873a#186e64f724d648539c3a1f25e29307eb90e2873a" }
 dependencies = [
     { name = "pyyaml" },
 ]
@@ -140,7 +140,7 @@ dev = [
 ]
 
 [package.metadata]
-requires-dist = [{ name = "pasm", git = "https://github.com/jkeywo/vellum?subdirectory=pasm&rev=ece24ad86fa384d12279105f94f089da180f9d89" }]
+requires-dist = [{ name = "pasm", git = "https://github.com/jkeywo/vellum?subdirectory=pasm&rev=186e64f724d648539c3a1f25e29307eb90e2873a" }]
 
 [package.metadata.requires-dev]
 dev = [{ name = "pytest", specifier = ">=8.0" }]

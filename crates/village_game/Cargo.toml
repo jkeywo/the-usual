@@ -9,3 +9,13 @@ repository.workspace = true
 [dependencies]
 bevy.workspace = true
 village_sim = { path = "../village_sim" }
+vellum-save.workspace = true
+
+# Where a save is kept is the client's business, so the storage backends are
+# enabled here rather than in the simulation. Native writes a file; the web
+# build has no filesystem worth the name and uses localStorage.
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+vellum-save = { workspace = true, features = ["backend-fs"] }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+vellum-save = { workspace = true, features = ["backend-web"] }
