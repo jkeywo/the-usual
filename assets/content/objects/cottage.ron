@@ -211,5 +211,38 @@
                 ),
             ],
         ),
+        // The shop counter. Using it fills the cottage larder back up to the
+        // levels it was authored with. Nothing is bought: there is no money
+        // and no stock behind the counter to run down, because prices and
+        // wages were deferred with the rest of the village economy.
+        (
+            id: "object.shop_counter",
+            display_name: "The shop counter",
+            object_type: "object_type.bar",
+            solid: true,
+            position: (place: 4, x: 5, y: 5),
+            slots: [(id: "slot.use")],
+            affordances: [
+                (
+                    id: "affordance.get_the_shopping",
+                    display_name: "Get the shopping",
+                    slot: "slot.use",
+                    capability: Hands,
+                    duration_ticks: 8,
+                    restocks: Some((
+                        cupboard: "object.cottage_larder",
+                        levels: [
+                            (item: "item.bread", count: 4),
+                            (item: "item.teabag", count: 8),
+                            (item: "item.milk", count: 3),
+                            (item: "item.pasta", count: 2),
+                            (item: "item.sauce", count: 2),
+                            (item: "item.cheese", count: 1),
+                        ],
+                    )),
+                ),
+            ],
+            stocks: [],
+        ),
     ],
 )

@@ -242,6 +242,15 @@ pub struct RecipeDefinition {
     pub quality_bonus: u8,
 }
 
+/// What a use puts back, and where.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct RestockDefinition {
+    pub cupboard: DefinitionId,
+    /// The levels the cupboard is brought back up to. Never down: coming home
+    /// with the shopping does not throw away what was already in the larder.
+    pub levels: Vec<ItemStackDefinition>,
+}
+
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct RecipesAsset {
     pub recipes: Vec<RecipeDefinition>,
@@ -290,7 +299,7 @@ impl UtilityCurve {
 }
 
 /// What an intention's score is read from.
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub enum IntentionSource {
     /// How pressing one of the six needs is.
     Need(NeedKind),
@@ -301,6 +310,10 @@ pub enum IntentionSource {
     /// several people. It competes on the same table as hunger, so somebody
     /// can simply not turn up.
     HoldingARole,
+    /// How empty a cupboard is, nothing left reading 100. Wanting the shopping
+    /// done is an appetite like any other: it presses when the larder is empty
+    /// enough to be worth the walk, and not before.
+    CupboardRunningLow(DefinitionId),
 }
 
 /// A reason to adjust an intention's score, applied on top of its curve.
@@ -649,6 +662,13 @@ pub struct ObjectAffordanceDefinition {
     /// simulation which fixture serves which appetite.
     #[serde(default)]
     pub recovers: Option<NeedRecoveryDefinition>,
+    /// The cupboard this use refills, and to what. Authored here for the same
+    /// reason `recovers` is: the simulation holds no table of which fixture
+    /// replenishes which store. Nothing is bought — there is no money and no
+    /// stock behind the counter to deplete — because prices and wages belong
+    /// with the deferred village economy.
+    #[serde(default)]
+    pub restocks: Option<RestockDefinition>,
     /// How this interaction is offered to the player, as a verb phrase — "Use
     /// the toilet", "Order a drink". Authored here because player-facing prose
     /// never belongs in simulation logic.
@@ -819,6 +839,7 @@ impl ScenarioContent {
             load_ron(content_root.join("plans/make_supper.ron"))?,
             load_ron(content_root.join("plans/have_a_drink.ron"))?,
             load_ron(content_root.join("plans/take_the_corner.ron"))?,
+            load_ron(content_root.join("plans/get_the_shopping.ron"))?,
         ];
         let social_outcomes = load_ron(content_root.join("social/outcomes.ron"))?;
         let intentions = load_ron(content_root.join("intentions/cottage.ron"))?;
@@ -877,6 +898,7 @@ impl ScenarioContent {
                 embedded!("plans/make_supper.ron"),
                 embedded!("plans/have_a_drink.ron"),
                 embedded!("plans/take_the_corner.ron"),
+                embedded!("plans/get_the_shopping.ron"),
             ],
             social_outcomes: embedded!("social/outcomes.ron"),
             intentions: embedded!("intentions/cottage.ron"),

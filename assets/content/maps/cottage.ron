@@ -84,6 +84,22 @@
                 "########################",
             ],
         ),
+        // The village shop. One room with a counter along the back, so what
+        // happens in it is seen by whoever else is in it.
+        (
+            id: "place.village_shop",
+            display_name: "The village shop",
+            place: 4,
+            rows: [
+                "############",
+                "#..........#",
+                "#..........#",
+                "#..........#",
+                "#..........#",
+                "#..........#",
+                "############",
+            ],
+        ),
     ],
     portals: [
         // The stair. Both ends are ordinary walkable tiles, so a resident
@@ -118,6 +134,17 @@
             to_label: "Leave",
             from: (place: 3, x: 18, y: 4),
             to: (place: 2, x: 8, y: 1),
+            traversal_ticks: 1,
+        ),
+        // The shop door, further along the lane than the pub's.
+        (
+            id: "portal.village_shop_door",
+            kind: Door,
+            display_name: "The shop door",
+            from_label: "Enter",
+            to_label: "Leave",
+            from: (place: 3, x: 10, y: 1),
+            to: (place: 4, x: 5, y: 1),
             traversal_ticks: 1,
         ),
     ],

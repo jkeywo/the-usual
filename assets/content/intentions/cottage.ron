@@ -141,5 +141,23 @@
                 (input: 100, score: 70),
             ]),
         ),
+        // Wanting the shopping done. It stays at nothing until the larder is
+        // half empty, because a walk to the shop for one missing teabag is
+        // not what anybody does, and it never climbs high enough to beat a
+        // need that has become urgent.
+        (
+            id: "intention.get_the_shopping",
+            display_name: "Get the shopping",
+            source: CupboardRunningLow("object.cottage_larder"),
+            conduct: "conduct.get_the_shopping",
+            commitment_bonus: 20,
+            curve: (points: [
+                (input: 0, score: 0),
+                (input: 49, score: 0),
+                (input: 50, score: 15),
+                (input: 80, score: 60),
+                (input: 100, score: 95),
+            ]),
+        ),
     ],
 )

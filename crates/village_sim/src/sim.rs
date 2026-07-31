@@ -1717,6 +1717,7 @@ impl Simulation {
                 // so the simulation never holds a table of which fixture
                 // serves which appetite.
                 let recovery = self.authored_recovery(&active.object, &active.affordance);
+                let restock = self.authored_restock(&active.object, &active.affordance);
                 self.object_slot_claims
                     .remove(&(active.object.clone(), active.slot.clone()));
                 self.capability_claims
@@ -1731,6 +1732,9 @@ impl Simulation {
                 });
                 if let Some(recovery) = recovery {
                     self.recover_need(resident, recovery);
+                }
+                if let Some(restock) = restock {
+                    self.restock_cupboard(resident, &restock);
                 }
             } else {
                 self.active_object_uses.insert(resident, active);
@@ -2045,6 +2049,45 @@ impl Simulation {
                     .find(|candidate| candidate.id == *affordance)
             })
             .and_then(|affordance| affordance.recovers)
+    }
+
+    /// What an authored affordance puts back, if anything.
+    fn authored_restock(
+        &self,
+        object: &DefinitionId,
+        affordance: &DefinitionId,
+    ) -> Option<RestockDefinition> {
+        self.objects
+            .get(object)
+            .and_then(|object| {
+                object
+                    .affordances
+                    .iter()
+                    .find(|candidate| candidate.id == *affordance)
+            })
+            .and_then(|affordance| affordance.restocks.clone())
+    }
+
+    /// Brings a cupboard up to the authored levels. Never down: coming home
+    /// with the shopping does not throw away what was already in the larder.
+    fn restock_cupboard(&mut self, shopper: SimId, restock: &RestockDefinition) {
+        let held = self.stocks.entry(restock.cupboard.clone()).or_default();
+        let mut brought = 0u16;
+        for stack in &restock.levels {
+            let there = held.entry(stack.item.clone()).or_insert(0);
+            if *there < stack.count {
+                brought = brought.saturating_add(u16::from(stack.count - *there));
+                *there = stack.count;
+            }
+        }
+        if brought == 0 {
+            return;
+        }
+        self.emit(WorldEventKind::CupboardRestocked {
+            shopper,
+            cupboard: restock.cupboard.clone(),
+            brought,
+        });
     }
 
     pub(crate) fn recover_need(&mut self, resident: SimId, recovery: NeedRecoveryDefinition) {

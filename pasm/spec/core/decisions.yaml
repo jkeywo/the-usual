@@ -503,3 +503,11 @@ entities:
       title: Somebody Can Simply Not Turn Up
       summary: "A role handed out by a coordinator is an ordinary intention competing on the same table as hunger and tiredness, not a command that takes a resident over. A more pressing need therefore wins, and the group effort fails in the ordinary way. A collective action that cannot fail is a cutscene wearing a simulation's clothes, and the memorable version of any village endeavour is the one where somebody got caught up elsewhere."
       references: [group-activity-coordinators, agent-autonomy, one-scored-set-of-intentions]
+
+  - decision: the-shop-restocks-rather-than-sells
+    core:
+      status: accepted
+      confidence: confirmed
+      title: The Shop Refills the Larder, and No Money Changes Hands
+      summary: "The village shop is modelled as a fixture that restores a named cupboard to authored levels, not as a transaction. The gap it closes is a mechanical one — recipes consumed stock and nothing replenished it — and closing it needs no currency, prices, or shopkeeper inventory. Introducing money to fix an empty larder would drag jobs, wages and pricing in behind it, and those were deferred deliberately. When the economy is built the shop becomes its first customer-facing fixture rather than being rewritten, because what a use does is already authored on the affordance."
+      references: [village-shop, an-affordance-names-the-need-it-answers, future-economy-and-jobs]

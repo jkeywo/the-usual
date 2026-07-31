@@ -35,6 +35,7 @@
         "object.pargeter_seat",
         "object.cottage_larder",
         "object.village_noticeboard",
+        "object.shop_counter",
     ],
     placements: [
         (person: "person.newcomer_a", position: (place: 0, x: 1, y: 1)),

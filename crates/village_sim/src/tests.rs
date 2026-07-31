@@ -112,6 +112,7 @@ fn add_non_toilet_object(simulation: &mut Simulation) -> DefinitionId {
                 id: DefinitionId::new("affordance.wash_hands"),
                 display_name: "Wash your hands".to_owned(),
                 recovers: None,
+                restocks: None,
                 slot: DefinitionId::new("slot.use"),
                 capability: Capability::Hands,
                 duration_ticks: 1,
@@ -3068,4 +3069,131 @@ fn somebody_can_simply_not_turn_up() {
         }
     }
     panic!("no ordinary need ever outgrew the role, so a role cannot be missed");
+}
+
+fn larder() -> DefinitionId {
+    DefinitionId::new("object.cottage_larder")
+}
+
+/// Empties the cottage larder, the way an evening of cooking would.
+fn eat_through_the_cupboards(simulation: &mut Simulation) {
+    if let Some(held) = simulation.stocks.get_mut(&larder()) {
+        for count in held.values_mut() {
+            *count = 0;
+        }
+    }
+}
+
+#[test]
+fn a_full_larder_reads_as_nothing_wanted_and_a_bare_one_as_everything() {
+    let mut simulation = load_simulation();
+    assert_eq!(simulation.cupboard_emptiness(&larder()), 0);
+
+    eat_through_the_cupboards(&mut simulation);
+    assert_eq!(simulation.cupboard_emptiness(&larder()), 100);
+}
+
+#[test]
+fn the_counter_fills_the_larder_back_to_its_authored_levels() {
+    let mut simulation = load_simulation();
+    eat_through_the_cupboards(&mut simulation);
+    let shopper = SimId(1);
+
+    simulation.submit_player_command(PlayerCommand::QueueUseObject {
+        task: PlayerTaskId(5_000),
+        resident: shopper,
+        object: DefinitionId::new("object.shop_counter"),
+        affordance: DefinitionId::new("affordance.get_the_shopping"),
+        priority: 0,
+    });
+    for _ in 0..400 {
+        hold_needs_at_bay(&mut simulation, shopper);
+        simulation.advance_tick();
+        if simulation.cupboard_emptiness(&larder()) == 0 {
+            break;
+        }
+    }
+
+    assert_eq!(
+        simulation.stock_of(&larder(), &DefinitionId::new("item.bread")),
+        4
+    );
+    assert_eq!(
+        simulation.stock_of(&larder(), &DefinitionId::new("item.teabag")),
+        8
+    );
+    assert!(simulation.event_ledger().iter().any(|event| matches!(
+        &event.kind,
+        WorldEventKind::CupboardRestocked { cupboard, .. } if *cupboard == larder()
+    )));
+}
+
+#[test]
+fn coming_home_with_the_shopping_does_not_throw_out_what_was_there() {
+    let mut simulation = load_simulation();
+    // More bread than the shopping list asks for, because somebody baked.
+    simulation
+        .stocks
+        .get_mut(&larder())
+        .expect("the larder is stocked")
+        .insert(DefinitionId::new("item.bread"), 9);
+    let shopper = SimId(1);
+
+    simulation.submit_player_command(PlayerCommand::QueueUseObject {
+        task: PlayerTaskId(5_001),
+        resident: shopper,
+        object: DefinitionId::new("object.shop_counter"),
+        affordance: DefinitionId::new("affordance.get_the_shopping"),
+        priority: 0,
+    });
+    for _ in 0..400 {
+        hold_needs_at_bay(&mut simulation, shopper);
+        simulation.advance_tick();
+        if !simulation.resident_has_open_task(shopper) {
+            break;
+        }
+    }
+
+    assert_eq!(
+        simulation.stock_of(&larder(), &DefinitionId::new("item.bread")),
+        9,
+        "restocking brings a cupboard up, never down"
+    );
+}
+
+#[test]
+fn an_empty_larder_is_an_appetite_like_any_other() {
+    let mut simulation = load_simulation();
+    let shopping = DefinitionId::new("intention.get_the_shopping");
+
+    // A full larder is nothing anybody wants doing.
+    let scored = simulation
+        .intention_scores(SimId(1))
+        .into_iter()
+        .collect::<BTreeMap<_, _>>();
+    assert_eq!(scored.get(&shopping).copied().unwrap_or(0), 0);
+
+    eat_through_the_cupboards(&mut simulation);
+    let scored = simulation
+        .intention_scores(SimId(1))
+        .into_iter()
+        .collect::<BTreeMap<_, _>>();
+    assert!(
+        scored.get(&shopping).copied().unwrap_or(0) > 0,
+        "a bare larder is worth the walk"
+    );
+}
+
+#[test]
+fn somebody_gets_the_shopping_in_without_being_told() {
+    let mut simulation = load_simulation();
+    eat_through_the_cupboards(&mut simulation);
+
+    for _ in 0..600 {
+        simulation.advance_tick();
+        if simulation.cupboard_emptiness(&larder()) == 0 {
+            return;
+        }
+    }
+    panic!("the larder stayed empty, so nobody ever thought to go to the shop");
 }

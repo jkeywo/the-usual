@@ -1,0 +1,9 @@
+// Going to the shop is a walk and then a spell at the counter, authored as
+// steps like any other errand.
+(
+    id: "plan.get_the_shopping",
+    priority: 0,
+    steps: [
+        Use(object: "object.shop_counter", affordance: "affordance.get_the_shopping"),
+    ],
+)

@@ -106,6 +106,10 @@ pub(crate) fn semantic_event_label(
         WorldEventKind::RoleDischarged { resident, .. } => {
             Some(format!("{} has done their bit.", resident_name(*resident)))
         }
+        WorldEventKind::CupboardRestocked { shopper, .. } => Some(format!(
+            "{} gets the shopping in. The larder is full again.",
+            resident_name(*shopper)
+        )),
         WorldEventKind::NoticeRead { resident, .. } => Some(format!(
             "{} reads the noticeboard.",
             resident_name(*resident)

@@ -4,8 +4,8 @@ entities:
       status: implemented
       confidence: confirmed
       title: Milestone 2 — First Friday
-      summary: One evening spanning the cottage, the lane, and the King's Head. Invitation pressure, travel between places, ordinary shared-object queueing, and one witnessed social event are proven without attempting full village scale. The shop this milestone originally also named was never modelled, and is deferred with the rest of the village economy rather than counted as delivered.
-      references: [cottage-arrival-mvp, first-friday-invitation, neighbour-caller, pub-visit-and-contention, initial-social-consequences, future-economy-and-jobs]
+      summary: One evening spanning the cottage, the lane, and the King's Head. Invitation pressure, travel between places, ordinary shared-object queueing, and one witnessed social event are proven without attempting full village scale. The shop this milestone originally also named is now a fourth place with a counter that refills the larder, so the domestic loop closes; money, prices and jobs remain deferred with the rest of the village economy.
+      references: [cottage-arrival-mvp, first-friday-invitation, neighbour-caller, pub-visit-and-contention, initial-social-consequences, village-shop, future-economy-and-jobs]
     implementation:
       status: declared
       paths: [crates/village_sim/src/sim.rs, crates/village_game/src, assets/content]
@@ -64,3 +64,14 @@ entities:
     implementation:
       status: declared
       paths: [assets/content/objects/cottage.ron, crates/village_game/src/scene.rs, crates/village_game/src/ui.rs]
+
+  - component: village-shop
+    core:
+      status: implemented
+      confidence: confirmed
+      title: The Village Shop
+      summary: "A fourth place off the lane with a counter that refills the household larder to its authored levels. It exists because recipes drain stock and nothing put it back, so a cottage that cooked its way through the cupboards simply stopped cooking. Nothing is bought: there is no money, no price and no shopkeeper's inventory to deplete, because those belong with jobs and wages in the deferred village economy. What the counter restores is authored on the affordance rather than known to the simulation, so a second cupboard elsewhere would be a content change. Running low is scored like any other appetite, so somebody goes when the larder is empty enough to be worth the walk and not before."
+      references: [smart-objects, agent-autonomy, content-registry, future-economy-and-jobs]
+    implementation:
+      status: declared
+      paths: [crates/village_sim/src/sim.rs, assets/content/objects/cottage.ron, assets/content/maps/cottage.ron, assets/content/intentions/cottage.ron]

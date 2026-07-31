@@ -124,6 +124,14 @@ pub enum WorldEventKind {
         resident: SimId,
         role: DefinitionId,
     },
+    /// Somebody came back from the shop and the larder is full again.
+    CupboardRestocked {
+        shopper: SimId,
+        cupboard: DefinitionId,
+        /// How much was actually wanted. Nothing was bought and nothing paid
+        /// for; the shop has no stock of its own to run down.
+        brought: u16,
+    },
     /// A committed resident reached the pub for the quiz.
     QuizArrived {
         resident: SimId,

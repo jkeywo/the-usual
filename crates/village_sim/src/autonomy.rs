@@ -66,8 +66,8 @@ impl Simulation {
         resident: SimId,
         definition: &IntentionDefinition,
     ) -> Option<i32> {
-        let input = match definition.source {
-            IntentionSource::Need(kind) => i32::from(self.needs.get(&(resident, kind))?.value),
+        let input = match &definition.source {
+            IntentionSource::Need(kind) => i32::from(self.needs.get(&(resident, *kind))?.value),
             IntentionSource::CommitmentDue => {
                 let commitment = self.commitments.get(&resident)?;
                 // Minutes until the hour, going negative once it has passed so
@@ -81,6 +81,9 @@ impl Simulation {
             IntentionSource::HoldingARole => {
                 self.role_assignments.get(&resident)?;
                 100
+            }
+            IntentionSource::CupboardRunningLow(cupboard) => {
+                i32::from(self.cupboard_emptiness(cupboard))
             }
         };
         let mut score = definition.curve.score(input);
@@ -190,11 +193,11 @@ impl Simulation {
     /// Whether the need behind an intention has crossed its urgent threshold.
     /// Only a bodily need escalates; a commitment presses but never overrides.
     fn intention_is_urgent(&self, resident: SimId, definition: &IntentionDefinition) -> bool {
-        let IntentionSource::Need(kind) = definition.source else {
+        let IntentionSource::Need(kind) = &definition.source else {
             return false;
         };
         self.needs
-            .get(&(resident, kind))
+            .get(&(resident, *kind))
             .is_some_and(|need| need.value >= need.urgent_at)
     }
 
@@ -678,6 +681,33 @@ impl Simulation {
             .map(|item| item.display_name.as_str())
     }
 
+    /// How empty a cupboard is, on a scale where a full one reads nothing and
+    /// a bare one reads 100. Measured against the levels it was authored with,
+    /// so "full" means what the content says it means rather than a number the
+    /// simulation invented.
+    #[must_use]
+    pub fn cupboard_emptiness(&self, cupboard: &DefinitionId) -> u8 {
+        let Some(authored) = self.objects.get(cupboard) else {
+            return 0;
+        };
+        let full = authored
+            .stocks
+            .iter()
+            .map(|stack| u32::from(stack.count))
+            .sum::<u32>();
+        if full == 0 {
+            return 0;
+        }
+        let held = authored
+            .stocks
+            .iter()
+            .map(|stack| {
+                u32::from(self.stock_of(cupboard, &stack.item)).min(u32::from(stack.count))
+            })
+            .sum::<u32>();
+        u8::try_from((full - held) * 100 / full).unwrap_or(100)
+    }
+
     /// What a cupboard currently holds, in a stable order.
     #[must_use]
     pub fn stock_of(&self, cupboard: &DefinitionId, item: &DefinitionId) -> u8 {
@@ -703,8 +733,8 @@ pub(crate) fn validate_conducts_answer_every_intention(
 ) -> Result<(), ContentError> {
     for intention in intentions {
         // Only the intentions this person can actually hold.
-        if let IntentionSource::Need(kind) = intention.source
-            && !person.needs.iter().any(|need| need.kind == kind)
+        if let IntentionSource::Need(kind) = &intention.source
+            && !person.needs.iter().any(|need| need.kind == *kind)
         {
             continue;
         }
