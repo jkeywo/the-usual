@@ -1,6 +1,6 @@
 //! Read-only Bevy presentation for the Cottage Contention fixture.
 
-use bevy::asset::AssetPlugin;
+use bevy::asset::{AssetMetaCheck, AssetPlugin};
 use bevy::prelude::*;
 
 mod camera;
@@ -22,6 +22,14 @@ fn main() {
                 .set(ImagePlugin::default_nearest())
                 .set(AssetPlugin {
                     file_path: asset_root(),
+                    // This project ships no `.meta` sidecars — sampling is set
+                    // globally by `ImagePlugin::default_nearest()`. Bevy still
+                    // probes for one beside every asset, and a web server that
+                    // answers a missing path with the index page and a 200
+                    // hands back HTML where RON was expected. Bevy then treats
+                    // the asset itself as unloadable, so the whole village
+                    // renders without sprites, fonts or UI images.
+                    meta_check: AssetMetaCheck::Never,
                     ..default()
                 })
                 // On the web, size Bevy's canvas to its parent (the page body)
