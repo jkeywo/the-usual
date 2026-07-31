@@ -209,6 +209,12 @@ pub struct HouseholdPrivateSnapshot {
     pub memories: Vec<ClientMemorySnapshot>,
     /// The opinions this resident has settled into about other people.
     pub labels: Vec<ClientLabelSnapshot>,
+    /// What they have in their hands. One thing at a time.
+    pub carrying: Option<String>,
+    /// The job they have been asked to do, if anybody has asked. It is shown
+    /// as something they are holding rather than something they are under,
+    /// because that is what it is: a more pressing need still wins.
+    pub role: Option<String>,
 }
 
 /// A label one resident currently applies to another, with how firmly it is
@@ -659,6 +665,11 @@ impl Simulation {
                         attending_quiz: self.commitments.contains_key(id),
                         memories: self.client_memories(*id),
                         labels: self.client_labels(*id),
+                        carrying: self.carrying(*id).map(str::to_owned),
+                        role: self
+                            .role_of(*id)
+                            .and_then(|role| self.role_display_name(role))
+                            .map(str::to_owned),
                     }),
                 }
             })

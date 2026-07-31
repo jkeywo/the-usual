@@ -321,6 +321,8 @@ fn semantic_feed_narrates_the_pargeter_seat_moment() {
                     attending_quiz: false,
                     memories: Vec::new(),
                     labels: Vec::new(),
+                    carrying: None,
+                    role: None,
                 }),
             },
             ClientResidentSnapshot {
@@ -341,6 +343,8 @@ fn semantic_feed_narrates_the_pargeter_seat_moment() {
                     attending_quiz: false,
                     memories: Vec::new(),
                     labels: Vec::new(),
+                    carrying: None,
+                    role: None,
                 }),
             },
         ],
@@ -396,6 +400,8 @@ fn semantic_feed_announces_quiz_arrival() {
                 attending_quiz: false,
                 memories: Vec::new(),
                 labels: Vec::new(),
+                carrying: None,
+                role: None,
             }),
         }],
     };
@@ -499,6 +505,8 @@ fn resident_card_uses_only_projected_authoritative_status() {
             attending_quiz: false,
             memories: Vec::new(),
             labels: Vec::new(),
+            carrying: None,
+            role: None,
         }),
     };
 
@@ -863,6 +871,8 @@ fn cancellable_tasks_project_the_whole_queue_head_first() {
                 attending_quiz: false,
                 memories: Vec::new(),
                 labels: Vec::new(),
+                carrying: None,
+                role: None,
             }),
         }],
     };
@@ -952,4 +962,62 @@ fn ui_pitch_variation_is_bounded_and_client_local() {
     for _ in 0..32 {
         assert!((0.94..=1.06).contains(&next_ui_pitch(&mut variation)));
     }
+}
+
+#[test]
+fn the_card_says_what_somebody_is_holding_and_what_they_were_asked_to_do() {
+    // Both were exposed on the simulation and neither reached the player, so
+    // a resident could be carrying supper and holding a job with the card
+    // reporting only an intention.
+    let resident = ClientResidentSnapshot {
+        id: SimId(2),
+        definition_id: DefinitionId::new("person.newcomer_b"),
+        display_name: "Mara Bell".to_owned(),
+        position: TilePosition {
+            place: 2,
+            x: 8,
+            y: 6,
+        },
+        household: true,
+        private: Some(HouseholdPrivateSnapshot {
+            needs: Vec::new(),
+            autonomous_intention: Some("Do your bit".to_owned()),
+            player_tasks: Vec::new(),
+            recent_perception: None,
+            attending_quiz: false,
+            memories: Vec::new(),
+            labels: Vec::new(),
+            carrying: Some("a plate of supper".to_owned()),
+            role: Some("Get the corner seat before anybody else does".to_owned()),
+        }),
+    };
+
+    let card = resident_status_text(&resident);
+    assert!(card.contains("Carrying: a plate of supper"), "{card}");
+    // "Asked to" rather than "Doing": a role is a request that a more pressing
+    // need can still beat.
+    assert!(
+        card.contains("Asked to: Get the corner seat before anybody else does"),
+        "{card}"
+    );
+}
+
+#[test]
+fn an_outsider_carries_nothing_the_player_can_read() {
+    let stranger = ClientResidentSnapshot {
+        id: SimId(3),
+        definition_id: DefinitionId::new("person.landlord"),
+        display_name: "Gerald Wickes".to_owned(),
+        position: TilePosition {
+            place: 2,
+            x: 9,
+            y: 8,
+        },
+        household: false,
+        private: None,
+    };
+
+    let card = resident_status_text(&stranger);
+    assert!(!card.contains("Carrying"), "{card}");
+    assert!(!card.contains("Asked to"), "{card}");
 }

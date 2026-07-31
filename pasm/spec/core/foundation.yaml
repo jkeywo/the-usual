@@ -1,15 +1,18 @@
 entities:
   - system: the-usual-runtime
     core:
-      status: proposed
+      status: implemented
       confidence: confirmed
       title: The Usual Runtime
       summary: Deterministic village-life simulation in which autonomous agents and player orders share one planning and execution path.
       references: [village-simulation, village-client, cottage-arrival-scenario]
 
+    implementation:
+      status: declared
+      paths: [crates/village_sim/src, crates/village_game/src, assets/content]
   - component: village-simulation
     core:
-      status: proposed
+      status: implemented
       confidence: confirmed
       title: Headless Village Simulation
       summary: Authoritative fixed-tick ECS world containing residents, places, needs, plans, objects, events, and persistence without presentation dependencies.
@@ -20,7 +23,7 @@ entities:
 
   - component: village-client
     core:
-      status: proposed
+      status: implemented
       confidence: confirmed
       title: Bevy Village Client
       summary: Desktop Bevy presentation layer that mirrors read-only simulation snapshots and submits typed player commands.
@@ -207,12 +210,15 @@ entities:
 
   - component: social-consequences
     core:
-      status: proposed
+      status: implemented
       confidence: confirmed
       title: Subjective Social Consequences
       summary: World events become personal perceptions, moments, memories, relationship-ledger entries, evidence-backed beliefs, and emergent social labels.
       references: [world-events, initiative-system]
 
+    implementation:
+      status: declared
+      paths: [crates/village_sim/src/sim.rs, crates/village_sim/src/initiatives.rs, assets/content/social/outcomes.ron]
   - component: initiative-system
     core:
       status: implemented
@@ -281,12 +287,15 @@ entities:
 
   - component: pixel-art-presentation
     core:
-      status: proposed
+      status: implemented
       confidence: confirmed
       title: Pixel-Art Presentation
       summary: 32x32 source tiles, 32x48 or 32x64 people, nearest-neighbour integer scaling, pixel-snapped orthographic placement, and client-only movement interpolation.
       references: [village-client, tile-navigation]
 
+    implementation:
+      status: declared
+      paths: [crates/village_game/src/scene.rs, crates/village_game/src/camera.rs]
   - component: cottage-arrival-scenario
     core:
       status: implemented

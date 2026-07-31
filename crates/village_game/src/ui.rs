@@ -342,8 +342,18 @@ pub(crate) fn resident_status_text(resident: &village_sim::ClientResidentSnapsho
     } else {
         ""
     };
+    let carrying = private
+        .carrying
+        .as_deref()
+        .map_or_else(String::new, |item| format!("\nCarrying: {item}"));
+    // Shown as something asked of them rather than something they are under,
+    // because a role does not suspend the person holding it.
+    let role = private
+        .role
+        .as_deref()
+        .map_or_else(String::new, |role| format!("\nAsked to: {role}"));
     format!(
-        "{}\nNeeds:\n{need}\nIntention: {intention}\n{tasks}{perception}{commitment}{}{}",
+        "{}\nNeeds:\n{need}\nIntention: {intention}{carrying}{role}\n{tasks}{perception}{commitment}{}{}",
         resident.display_name,
         remembered_text(&private.memories),
         opinions_text(&private.labels)
