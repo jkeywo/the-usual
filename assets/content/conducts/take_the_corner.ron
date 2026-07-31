@@ -1,0 +1,8 @@
+// Getting to Pargeter's corner before anybody else does.
+(
+    id: "conduct.take_the_corner",
+    layer: Contextual,
+    methods: [
+        (slot: "conduct.play_your_part", plan: "plan.take_the_corner", priority: 10),
+    ],
+)

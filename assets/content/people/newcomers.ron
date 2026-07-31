@@ -126,6 +126,25 @@
             ],
             conducts: ["conduct.human"],
         ),
+        // The landlord of the King's Head, whose application this is. Not
+        // household, and no needs of his own yet — he is here so there is
+        // somebody for the village to have views about.
+        (
+            id: "person.landlord",
+            display_name: "Gerald Wickes",
+            household: false,
+            conducts: ["conduct.human"],
+            slots: [(id: "slot.attention")],
+            affordances: [
+                (
+                    id: "affordance.talk_to_landlord",
+                    display_name: "Have a word",
+                    slot: "slot.attention",
+                    capability: Hands,
+                    duration_ticks: 2,
+                ),
+            ],
+        ),
         // The neighbour who calls round. Not household, so she takes no orders
         // — the household's only purchase on her is answering the door. Her
         // talk affordance is the first interaction any person carries.

@@ -71,6 +71,13 @@ pub struct CottageSave {
     pub(crate) stocks: Vec<(DefinitionId, Vec<(DefinitionId, u8)>)>,
     pub(crate) carrying: BTreeMap<SimId, DefinitionId>,
     pub(crate) cooking_quality: BTreeMap<SimId, u8>,
+    /// How each village situation is going, and what the household have read
+    /// of it. Both are state: an initiative half-argued is exactly the sort of
+    /// thing a save taken mid-evening has to preserve.
+    pub(crate) initiatives: BTreeMap<DefinitionId, InitiativeState>,
+    pub(crate) read_notices: BTreeSet<DefinitionId>,
+    pub(crate) started_coordinators: BTreeSet<DefinitionId>,
+    pub(crate) role_assignments: BTreeMap<SimId, DefinitionId>,
     pub(crate) urgent_intentions: BTreeSet<SimId>,
 
     pub(crate) player_tasks: BTreeMap<PlayerTaskId, PlayerTaskState>,
@@ -202,6 +209,10 @@ impl Simulation {
                 .collect(),
             carrying: self.carrying.clone(),
             cooking_quality: self.cooking_quality.clone(),
+            initiatives: self.initiatives.clone(),
+            read_notices: self.read_notices.clone(),
+            started_coordinators: self.started_coordinators.clone(),
+            role_assignments: self.role_assignments.clone(),
             urgent_intentions: self.urgent_intentions.clone(),
             player_tasks: self.player_tasks.clone(),
             player_task_queue: self
@@ -304,6 +315,12 @@ impl Simulation {
             .collect();
         simulation.carrying = save.carrying;
         simulation.cooking_quality = save.cooking_quality;
+        simulation.initiatives = save.initiatives;
+        simulation.read_notices = save.read_notices;
+        simulation.started_coordinators = save.started_coordinators;
+        simulation.role_assignments = save.role_assignments;
+        // The board reflects whatever stage each initiative is now at.
+        simulation.refresh_notices();
         simulation.urgent_intentions = save.urgent_intentions;
         simulation.player_tasks = save.player_tasks;
         simulation.player_task_queue = save

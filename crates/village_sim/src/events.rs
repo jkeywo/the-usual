@@ -93,6 +93,37 @@ pub enum WorldEventKind {
         eater: SimId,
         item: DefinitionId,
     },
+    /// Somebody put their name to a village question, one way or the other.
+    SpokeOnInitiative {
+        resident: SimId,
+        initiative: DefinitionId,
+        stance: Stance,
+    },
+    /// A village situation moved on, because a condition was met or a date
+    /// arrived with nothing done.
+    InitiativeMoved {
+        initiative: DefinitionId,
+        stage: DefinitionId,
+    },
+    /// The household read something off the noticeboard, and so may now be
+    /// shown it.
+    NoticeRead {
+        resident: SimId,
+        initiative: DefinitionId,
+    },
+    /// Somebody was handed a job in something that needs several people.
+    /// Being handed it is all this records: whether they get round to it is
+    /// decided by the same table of intentions as everything else.
+    RoleAccepted {
+        resident: SimId,
+        coordinator: DefinitionId,
+        role: DefinitionId,
+    },
+    /// A role was seen through and given back.
+    RoleDischarged {
+        resident: SimId,
+        role: DefinitionId,
+    },
     /// A committed resident reached the pub for the quiz.
     QuizArrived {
         resident: SimId,

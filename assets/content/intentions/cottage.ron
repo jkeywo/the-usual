@@ -124,5 +124,22 @@
                 (when: AnotherAttendeeIsDisapprovedOf, delta: -60),
             ],
         ),
+        // Doing the bit you were asked to do. It sits deliberately in the
+        // middle of the table: above an idle appetite, well below a need that
+        // has become urgent. That is the whole of what stops a role from
+        // owning the person holding it — no special case, just a number that
+        // a desperate bladder beats.
+        (
+            id: "intention.play_your_part",
+            display_name: "Do your bit",
+            source: HoldingARole,
+            conduct: "conduct.play_your_part",
+            commitment_bonus: 20,
+            curve: (points: [
+                (input: 0, score: 0),
+                (input: 99, score: 0),
+                (input: 100, score: 70),
+            ]),
+        ),
     ],
 )

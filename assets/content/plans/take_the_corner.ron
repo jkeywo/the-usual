@@ -1,0 +1,7 @@
+(
+    id: "plan.take_the_corner",
+    priority: 0,
+    steps: [
+        Use(object: "object.pargeter_seat", affordance: "affordance.take_seat"),
+    ],
+)

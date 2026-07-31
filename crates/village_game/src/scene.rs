@@ -333,6 +333,7 @@ pub(crate) fn furniture_atlas_index(object_type: &DefinitionId) -> usize {
         "object_type.bed" => 48,
         "object_type.wardrobe" => 36,
         "object_type.larder" => 24,
+        "object_type.noticeboard" => 12,
         _ => 144,
     }
 }

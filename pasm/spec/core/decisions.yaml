@@ -479,3 +479,27 @@ entities:
       title: Six Scalar Needs and Data-Defined Cooking
       summary: Hunger, energy, toilet, hygiene, warmth, and comfort are bounded scalars with individual decay, recovery, and utility curves. Warmth uses per-room ambient state and personal exposure; shower and sink recover hygiene differently; furniture provides comfort. Recipes are first-class assets with ingredients, tools, ordered steps, outputs, and quality. The initial recipe set is tea, toast, and pasta with jarred tomato sauce and optional cheese.
       references: [agent-autonomy, smart-objects, content-registry]
+
+  - decision: an-initiative-advances-on-conditions-not-a-script
+    core:
+      status: accepted
+      confidence: confirmed
+      title: Stages, Not Steps
+      summary: "An initiative is a graph of stages with authored conditions on the edges, and it moves when a condition is met rather than when a script says so. The alternative — a chain of scripted beats — reads identically the first time and never differs afterwards, which defeats the reason for having village situations at all. It also means neglect is an outcome: a deadline arriving with nothing done resolves the thing just as surely as a campaign does."
+      references: [initiative-system, village-calendar, generic-village-initiatives]
+
+  - decision: nobody-stores-an-opinion-they-were-given
+    core:
+      status: accepted
+      confidence: confirmed
+      title: A Stance Is Derived, Never Assigned
+      summary: "Where somebody stands on a village question is computed from the relationship ledger and the labels they hold, and is never written down as a number some other system set. This keeps one source of truth for what a person thinks, so changing their mind means changing their experience of the people involved rather than setting a field. It also gives the player an honest lever: to swing the licence they must alter what the household make of the landlord, which is the game the social model was built for."
+      references: [initiative-stances, relationship-ledger, emergent-labels]
+
+  - decision: a-role-does-not-suspend-a-person
+    core:
+      status: accepted
+      confidence: confirmed
+      title: Somebody Can Simply Not Turn Up
+      summary: "A role handed out by a coordinator is an ordinary intention competing on the same table as hunger and tiredness, not a command that takes a resident over. A more pressing need therefore wins, and the group effort fails in the ordinary way. A collective action that cannot fail is a cutscene wearing a simulation's clothes, and the memorable version of any village endeavour is the one where somebody got caught up elsewhere."
+      references: [group-activity-coordinators, agent-autonomy, one-scored-set-of-intentions]

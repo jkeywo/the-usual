@@ -19,6 +19,7 @@
         "person.newcomer_a",
         "person.newcomer_b",
         "person.neighbour",
+        "person.landlord",
     ],
     map: "map.cottage",
     objects: [
@@ -32,11 +33,15 @@
         "object.cottage_wardrobe",
         "object.kings_head_bar",
         "object.pargeter_seat",
+        "object.cottage_larder",
+        "object.village_noticeboard",
     ],
     placements: [
         (person: "person.newcomer_a", position: (place: 0, x: 1, y: 1)),
         (person: "person.newcomer_b", position: (place: 0, x: 2, y: 2)),
         // Sylvia starts out along the lane and walks over at 16:30.
         (person: "person.neighbour", position: (place: 3, x: 12, y: 2)),
+        // Gerald keeps his own bar.
+        (person: "person.landlord", position: (place: 2, x: 9, y: 8)),
     ],
 )

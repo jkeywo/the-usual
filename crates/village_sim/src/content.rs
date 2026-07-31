@@ -124,6 +124,81 @@ impl NeedKind {
     }
 }
 
+/// A situation larger than one person, as a graph of stages.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct InitiativeDefinition {
+    pub id: DefinitionId,
+    pub display_name: String,
+    /// Whose idea it was. Stances are read from what people hold about them.
+    pub proposer: DefinitionId,
+    /// Where it starts.
+    pub opens_at: DefinitionId,
+    pub stages: Vec<InitiativeStageDefinition>,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct InitiativeStageDefinition {
+    pub id: DefinitionId,
+    /// What the noticeboard says while this stage holds. Absent means the
+    /// stage is not public, so nothing is posted and nobody reads of it.
+    #[serde(default)]
+    pub notice: Option<String>,
+    /// Where it can go from here, tried in order so an earlier edge wins a tie.
+    #[serde(default)]
+    pub transitions: Vec<InitiativeTransitionDefinition>,
+    /// Whether arriving here ends the matter.
+    #[serde(default)]
+    pub concluded: bool,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct InitiativeTransitionDefinition {
+    pub to: DefinitionId,
+    pub when: InitiativeCondition,
+}
+
+/// What has to be true for an initiative to move on.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub enum InitiativeCondition {
+    /// This many villagers have spoken for it.
+    SupportAtLeast(u8),
+    /// This many have spoken against.
+    OppositionAtLeast(u8),
+    /// The date arrived. Neglect resolves a thing as surely as a campaign,
+    /// which is what makes a deadline pressure rather than decoration.
+    OnOrAfter(TimeOfDay),
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct InitiativesAsset {
+    pub initiatives: Vec<InitiativeDefinition>,
+}
+
+/// Something that needs several people, and who is to do what.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct CoordinatorDefinition {
+    pub id: DefinitionId,
+    pub display_name: String,
+    /// The initiative stage that sets it off.
+    pub starts_when: DefinitionId,
+    /// Handed out in order to whoever is available, one each.
+    pub roles: Vec<RoleDefinition>,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct RoleDefinition {
+    pub id: DefinitionId,
+    pub display_name: String,
+    /// Asked of the conduct stack like any other semantic call, so how a
+    /// person fills a role is still a matter of who they are.
+    pub conduct: DefinitionId,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct CoordinatorsAsset {
+    pub coordinators: Vec<CoordinatorDefinition>,
+}
+
 /// A kind of supply. Stacks of these live in cupboards; a person carries at
 /// most one at a time.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -222,6 +297,10 @@ pub enum IntentionSource {
     /// Minutes until an accepted commitment's hour; negative once it has
     /// passed, so a curve can make lateness more pressing than anticipation.
     CommitmentDue,
+    /// Whether this person has been handed a role in something that needs
+    /// several people. It competes on the same table as hunger, so somebody
+    /// can simply not turn up.
+    HoldingARole,
 }
 
 /// A reason to adjust an intention's score, applied on top of its curve.
@@ -709,6 +788,8 @@ pub struct ScenarioContent {
     pub intentions: IntentionsAsset,
     pub items: ItemsAsset,
     pub recipes: RecipesAsset,
+    pub initiatives: InitiativesAsset,
+    pub coordinators: CoordinatorsAsset,
 }
 
 impl ScenarioContent {
@@ -720,7 +801,11 @@ impl ScenarioContent {
         let people = load_ron(content_root.join("people/newcomers.ron"))?;
         let map = load_ron(content_root.join("maps/cottage.ron"))?;
         let objects = load_ron(content_root.join("objects/cottage.ron"))?;
-        let conducts = vec![load_ron(content_root.join("conducts/human.ron"))?];
+        let conducts = vec![
+            load_ron(content_root.join("conducts/human.ron"))?,
+            load_ron(content_root.join("conducts/filling_a_role.ron"))?,
+            load_ron(content_root.join("conducts/take_the_corner.ron"))?,
+        ];
         let plans = vec![
             load_ron(content_root.join("plans/toilet_need.ron"))?,
             load_ron(content_root.join("plans/make_a_meal.ron"))?,
@@ -733,11 +818,14 @@ impl ScenarioContent {
             load_ron(content_root.join("plans/make_toast.ron"))?,
             load_ron(content_root.join("plans/make_supper.ron"))?,
             load_ron(content_root.join("plans/have_a_drink.ron"))?,
+            load_ron(content_root.join("plans/take_the_corner.ron"))?,
         ];
         let social_outcomes = load_ron(content_root.join("social/outcomes.ron"))?;
         let intentions = load_ron(content_root.join("intentions/cottage.ron"))?;
         let items = load_ron(content_root.join("items/cottage.ron"))?;
         let recipes = load_ron(content_root.join("recipes/cottage.ron"))?;
+        let initiatives = load_ron(content_root.join("initiatives/cottage.ron"))?;
+        let coordinators = load_ron(content_root.join("coordinators/cottage.ron"))?;
         Ok(Self {
             scenario,
             people,
@@ -749,6 +837,8 @@ impl ScenarioContent {
             intentions,
             items,
             recipes,
+            initiatives,
+            coordinators,
         })
     }
 
@@ -769,7 +859,11 @@ impl ScenarioContent {
             people: embedded!("people/newcomers.ron"),
             map: embedded!("maps/cottage.ron"),
             objects: embedded!("objects/cottage.ron"),
-            conducts: vec![embedded!("conducts/human.ron")],
+            conducts: vec![
+                embedded!("conducts/human.ron"),
+                embedded!("conducts/filling_a_role.ron"),
+                embedded!("conducts/take_the_corner.ron"),
+            ],
             plans: vec![
                 embedded!("plans/toilet_need.ron"),
                 embedded!("plans/make_a_meal.ron"),
@@ -782,11 +876,14 @@ impl ScenarioContent {
                 embedded!("plans/make_toast.ron"),
                 embedded!("plans/make_supper.ron"),
                 embedded!("plans/have_a_drink.ron"),
+                embedded!("plans/take_the_corner.ron"),
             ],
             social_outcomes: embedded!("social/outcomes.ron"),
             intentions: embedded!("intentions/cottage.ron"),
             items: embedded!("items/cottage.ron"),
             recipes: embedded!("recipes/cottage.ron"),
+            initiatives: embedded!("initiatives/cottage.ron"),
+            coordinators: embedded!("coordinators/cottage.ron"),
         })
     }
 }

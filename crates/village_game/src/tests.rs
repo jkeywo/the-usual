@@ -300,6 +300,7 @@ fn semantic_feed_narrates_the_pargeter_seat_moment() {
         household_knows_pargeter_custom: true,
         places: Vec::new(),
         portals: Vec::new(),
+        notices: Vec::new(),
         objects: Vec::new(),
         residents: vec![
             ClientResidentSnapshot {
@@ -375,6 +376,7 @@ fn semantic_feed_announces_quiz_arrival() {
         household_knows_pargeter_custom: false,
         places: Vec::new(),
         portals: Vec::new(),
+        notices: Vec::new(),
         objects: Vec::new(),
         residents: vec![ClientResidentSnapshot {
             id: SimId(2),
@@ -423,6 +425,7 @@ fn semantic_feed_announces_a_neighbour_invitation() {
         household_knows_pargeter_custom: false,
         places: Vec::new(),
         portals: Vec::new(),
+        notices: Vec::new(),
         objects: Vec::new(),
         residents: Vec::new(),
     };
@@ -513,6 +516,7 @@ fn resident_card_has_a_clear_no_selection_state() {
         household_knows_pargeter_custom: false,
         places: Vec::new(),
         portals: Vec::new(),
+        notices: Vec::new(),
         objects: Vec::new(),
         residents: Vec::new(),
     };
@@ -746,6 +750,7 @@ fn semantic_event_feed_consumes_wait_and_active_cancellation_once() {
         household_knows_pargeter_custom: false,
         places: Vec::new(),
         portals: Vec::new(),
+        notices: Vec::new(),
         objects: Vec::new(),
         residents: Vec::new(),
     };
@@ -796,6 +801,7 @@ fn semantic_event_feed_labels_a_queued_cancellation_as_removed_from_queue() {
         household_knows_pargeter_custom: false,
         places: Vec::new(),
         portals: Vec::new(),
+        notices: Vec::new(),
         objects: Vec::new(),
         residents: Vec::new(),
     };
@@ -828,6 +834,7 @@ fn cancellable_tasks_project_the_whole_queue_head_first() {
         household_knows_pargeter_custom: false,
         places: Vec::new(),
         portals: Vec::new(),
+        notices: Vec::new(),
         objects: Vec::new(),
         residents: vec![ClientResidentSnapshot {
             id: SimId(3),

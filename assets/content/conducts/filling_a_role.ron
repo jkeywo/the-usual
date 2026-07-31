@@ -1,0 +1,12 @@
+// How somebody goes about a job they have been handed.
+//
+// A role grants one of these for as long as it is held, which is why filling a
+// role needs no special execution path: the same slot the intention names is
+// answered by the same stack, just with something extra on it.
+(
+    id: "conduct.filling_a_role",
+    layer: Contextual,
+    methods: [
+        (slot: "conduct.play_your_part", plan: "plan.have_a_drink", priority: 0),
+    ],
+)

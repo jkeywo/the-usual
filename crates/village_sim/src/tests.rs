@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use super::*;
@@ -425,8 +426,10 @@ fn cottage_fixture_assigns_readable_definitions_and_monotonic_sim_ids() {
             (SimId(1), DefinitionId::new("person.newcomer_a")),
             (SimId(2), DefinitionId::new("person.newcomer_b")),
             // The neighbour is an ordinary resident, spawned in scenario
-            // order after the household she calls on.
+            // order after the household she calls on, and the landlord after
+            // her.
             (SimId(3), DefinitionId::new("person.neighbour")),
+            (SimId(4), DefinitionId::new("person.landlord")),
         ]
     );
 }
@@ -718,12 +721,17 @@ fn taking_the_pargeter_seat_while_open_yields_distinct_perceptions_and_knowledge
     assert!(simulation.begin_use_object(participant, &seat, &take, 0));
     simulation.advance_tick();
 
+    // Everyone in the room sees it, which by now includes the landlord
+    // standing at his own bar — so this asserts the witness is among them
+    // rather than pinning the whole company.
     assert!(simulation.event_ledger().iter().any(|event| {
-        event.kind
-            == WorldEventKind::PargeterSeatTaken {
-                participant,
-                witnessed_by: vec![witness],
-            }
+        matches!(
+            &event.kind,
+            WorldEventKind::PargeterSeatTaken {
+                participant: who,
+                witnessed_by,
+            } if *who == participant && witnessed_by.contains(&witness)
+        )
     }));
     let snapshot = simulation.cottage_snapshot();
     assert!(snapshot.household_knows_pargeter_custom);
@@ -979,6 +987,172 @@ fn a_far_more_pressing_need_still_overrides_what_somebody_started() {
     assert_eq!(
         simulation.intention(resident),
         Some(DefinitionId::new("intention.relieve_yourself"))
+    );
+}
+
+fn pub_hours() -> DefinitionId {
+    DefinitionId::new("initiative.pub_hours")
+}
+
+/// Sends a household member to have a word with whoever is named, and runs on
+/// until they have. Used to voice a view on the landlord's application.
+fn have_a_word_with(simulation: &mut Simulation, speaker: SimId, person: &str, task: u64) {
+    simulation.submit_player_command(PlayerCommand::QueueUseObject {
+        task: PlayerTaskId(task),
+        resident: speaker,
+        object: DefinitionId::new(person),
+        affordance: DefinitionId::new(if person == "person.landlord" {
+            "affordance.talk_to_landlord"
+        } else {
+            "affordance.talk"
+        }),
+        priority: 0,
+    });
+    for _ in 0..200 {
+        hold_needs_at_bay(simulation, speaker);
+        simulation.advance_tick();
+        if simulation
+            .event_ledger()
+            .iter()
+            .any(|event| matches!(&event.kind, WorldEventKind::PlayerCommandAccepted { task: t } if t.0 == task))
+            && !simulation.resident_has_open_task(speaker)
+        {
+            return;
+        }
+    }
+}
+
+#[test]
+fn an_initiative_is_posted_but_unknown_until_somebody_reads_the_board() {
+    let simulation = load_simulation();
+
+    // The application is public from the start — it is on the board.
+    assert!(
+        simulation
+            .notices()
+            .iter()
+            .any(|(id, notice)| *id == pub_hours() && notice.contains("later hours"))
+    );
+    // But the household have not read it, so it is not theirs to know.
+    assert!(!simulation.household_knows_of(&pub_hours()));
+}
+
+#[test]
+fn reading_the_board_is_how_the_household_learn_of_it() {
+    let mut simulation = load_simulation();
+    let reader = SimId(2);
+    simulation.submit_player_command(PlayerCommand::QueueUseObject {
+        task: PlayerTaskId(4_100),
+        resident: reader,
+        object: DefinitionId::new("object.village_noticeboard"),
+        affordance: DefinitionId::new("affordance.read_the_board"),
+        priority: 0,
+    });
+    for _ in 0..300 {
+        hold_needs_at_bay(&mut simulation, reader);
+        simulation.advance_tick();
+        if simulation.household_knows_of(&pub_hours()) {
+            break;
+        }
+    }
+
+    assert!(simulation.household_knows_of(&pub_hours()));
+    assert!(simulation.event_ledger().iter().any(|event| {
+        matches!(&event.kind, WorldEventKind::NoticeRead { initiative, .. } if *initiative == pub_hours())
+    }));
+}
+
+#[test]
+fn a_stance_comes_from_what_somebody_already_holds() {
+    let mut simulation = load_simulation();
+    let villager = SimId(2);
+    let landlord = simulation
+        .resident_by_definition(&DefinitionId::new("person.landlord"))
+        .expect("the landlord is spawned");
+
+    // Having met nobody involved is having nothing to say, rather than being
+    // neutral and still counting as a body in the room.
+    assert_eq!(simulation.stance_of(villager, &pub_hours()), None);
+
+    // Thinking well of him is being for it.
+    simulation.set_relationship(villager, landlord, RelationshipDimension::Respect, 20);
+    assert_eq!(
+        simulation.stance_of(villager, &pub_hours()),
+        Some(Stance::For)
+    );
+
+    // A settled bad opinion outweighs the arithmetic that produced it.
+    for _ in 0..4 {
+        simulation.record_belief_evidence(
+            villager,
+            landlord,
+            BeliefTopic::Inconsiderate,
+            ClientPerception::WitnessedPargeterSeat,
+        );
+    }
+    simulation.advance_tick();
+    assert!(simulation.holds_label(villager, landlord, BeliefTopic::Inconsiderate));
+    assert_eq!(
+        simulation.stance_of(villager, &pub_hours()),
+        Some(Stance::Against)
+    );
+}
+
+#[test]
+fn enough_voices_carry_the_application() {
+    let mut simulation = load_simulation();
+    let landlord = simulation
+        .resident_by_definition(&DefinitionId::new("person.landlord"))
+        .expect("the landlord is spawned");
+    // Both newcomers think well of him.
+    for villager in [SimId(1), SimId(2)] {
+        simulation.set_relationship(villager, landlord, RelationshipDimension::Respect, 20);
+    }
+
+    have_a_word_with(&mut simulation, SimId(2), "person.landlord", 4_200);
+    assert_eq!(simulation.voices(&pub_hours()), (1, 0));
+    // One voice is not enough; the stage holds.
+    assert_eq!(
+        simulation.initiative_stage(&pub_hours()),
+        Some(DefinitionId::new("stage.gathering_support"))
+    );
+
+    have_a_word_with(&mut simulation, SimId(1), "person.landlord", 4_201);
+    assert_eq!(
+        simulation.initiative_stage(&pub_hours()),
+        Some(DefinitionId::new("stage.granted")),
+        "two villagers speaking for it should carry it"
+    );
+    // And the board says so now, without anybody rewriting it.
+    assert!(
+        simulation
+            .notices()
+            .iter()
+            .any(|(_, notice)| notice.contains("has its later hours"))
+    );
+}
+
+#[test]
+fn a_meeting_nobody_spoke_at_lets_the_application_lapse() {
+    let mut simulation = load_simulation();
+    // Nobody has any view of the landlord, so nobody says anything.
+    for _ in 0..400 {
+        simulation.advance_tick();
+        if simulation.time_of_day()
+            >= (TimeOfDay {
+                hour: 21,
+                minute: 0,
+            })
+        {
+            break;
+        }
+    }
+
+    // Neglect is an outcome. The date arriving settles it as surely as a
+    // campaign would have.
+    assert_eq!(
+        simulation.initiative_stage(&pub_hours()),
+        Some(DefinitionId::new("stage.lapsed"))
     );
 }
 
@@ -2765,4 +2939,133 @@ fn queue_and_preemption_script_is_deterministic() {
     let first = run_queue_and_preemption_script();
     let second = run_queue_and_preemption_script();
     assert_eq!(first, second, "queue and preemption remain repeatable");
+}
+
+/// Talks the licence through to being granted, which is what sets the
+/// coordinator off.
+fn get_the_licence_granted(simulation: &mut Simulation) {
+    let landlord = simulation
+        .resident_by_definition(&DefinitionId::new("person.landlord"))
+        .expect("the landlord is spawned");
+    for villager in [SimId(1), SimId(2)] {
+        simulation.set_relationship(villager, landlord, RelationshipDimension::Respect, 20);
+    }
+    have_a_word_with(simulation, SimId(2), "person.landlord", 4_400);
+    have_a_word_with(simulation, SimId(1), "person.landlord", 4_401);
+    assert_eq!(
+        simulation.initiative_stage(&pub_hours()),
+        Some(DefinitionId::new("stage.granted")),
+        "the test needs the licence granted before the coordinator can start"
+    );
+}
+
+#[test]
+fn something_that_needs_several_people_hands_out_a_role_each() {
+    let mut simulation = load_simulation();
+    get_the_licence_granted(&mut simulation);
+
+    // Roles go out in authored order, one each, to the household — not to the
+    // landlord, who is nobody's to give a job to.
+    assert_eq!(
+        simulation.role_of(SimId(1)),
+        Some(&DefinitionId::new("role.stand_a_round"))
+    );
+    assert_eq!(
+        simulation.role_of(SimId(2)),
+        Some(&DefinitionId::new("role.take_the_corner"))
+    );
+    let landlord = simulation
+        .resident_by_definition(&DefinitionId::new("person.landlord"))
+        .expect("the landlord is spawned");
+    assert_eq!(simulation.role_of(landlord), None);
+    assert!(simulation.event_ledger().iter().any(|event| matches!(
+        &event.kind,
+        WorldEventKind::RoleAccepted { role, .. } if *role == DefinitionId::new("role.stand_a_round")
+    )));
+}
+
+#[test]
+fn a_coordinator_arranges_the_thing_once_rather_than_every_tick() {
+    let mut simulation = load_simulation();
+    get_the_licence_granted(&mut simulation);
+    for _ in 0..40 {
+        simulation.advance_tick();
+    }
+
+    let handed_out = simulation
+        .event_ledger()
+        .iter()
+        .filter(|event| matches!(&event.kind, WorldEventKind::RoleAccepted { .. }))
+        .count();
+    assert_eq!(handed_out, 2, "two roles, handed out once");
+}
+
+#[test]
+fn a_role_is_something_you_do_rather_than_a_state_you_are_put_into() {
+    let mut simulation = load_simulation();
+    get_the_licence_granted(&mut simulation);
+    // Left to themselves, the pair get on with what they were asked to do.
+    for _ in 0..400 {
+        hold_needs_at_bay(&mut simulation, SimId(1));
+        hold_needs_at_bay(&mut simulation, SimId(2));
+        simulation.advance_tick();
+    }
+
+    assert!(
+        simulation.event_ledger().iter().any(|event| matches!(
+            &event.kind,
+            WorldEventKind::RoleDischarged { resident, .. } if *resident == SimId(2)
+        )),
+        "the corner seat was taken and the role given back"
+    );
+    // Discharged means discharged: the conduct that said how goes with it, so
+    // nobody is left permanently minded to sit in Pargeter's corner.
+    assert_eq!(simulation.role_of(SimId(2)), None);
+}
+
+#[test]
+fn somebody_can_simply_not_turn_up() {
+    let mut simulation = load_simulation();
+    get_the_licence_granted(&mut simulation);
+
+    // A role competes on the same table as everything else, so a need that has
+    // become desperate wins and the job goes undone. This is the whole of what
+    // keeps a role from owning the person holding it.
+    let role_intention = DefinitionId::new("intention.play_your_part");
+    let with_role_alone = simulation
+        .intention_scores(SimId(2))
+        .into_iter()
+        .collect::<BTreeMap<_, _>>();
+    let role_score = *with_role_alone
+        .get(&role_intention)
+        .expect("somebody holding a role wants to do it");
+
+    let desperate = simulation
+        .intention_scores(SimId(2))
+        .into_iter()
+        .filter(|(id, _)| *id != role_intention)
+        .map(|(_, score)| score)
+        .max()
+        .unwrap_or(0);
+    assert!(
+        role_score > desperate,
+        "with nothing pressing, the role wins"
+    );
+
+    // Now let the bladder run to desperate rather than holding it at bay.
+    for _ in 0..600 {
+        simulation.advance_tick();
+        let scores = simulation
+            .intention_scores(SimId(2))
+            .into_iter()
+            .collect::<BTreeMap<_, _>>();
+        let role = scores.get(&role_intention).copied().unwrap_or(0);
+        if scores
+            .iter()
+            .any(|(id, score)| *id != role_intention && *score > role)
+        {
+            return;
+        }
+    }
+    panic!("no ordinary need ever outgrew the role, so a role cannot be missed");
 }

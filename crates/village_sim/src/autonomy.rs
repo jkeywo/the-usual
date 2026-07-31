@@ -75,6 +75,13 @@ impl Simulation {
                 i32::try_from(commitment.active_from.minute_of_day()).ok()?
                     - i32::try_from(self.time_of_day().minute_of_day()).ok()?
             }
+            // Holding a role is a flat input on purpose. It says only that
+            // somebody has been asked; how hard it presses is the authored
+            // curve's business, and it presses no harder for being official.
+            IntentionSource::HoldingARole => {
+                self.role_assignments.get(&resident)?;
+                100
+            }
         };
         let mut score = definition.curve.score(input);
         for modifier in &definition.modifiers {
@@ -92,6 +99,25 @@ impl Simulation {
             score += definition.commitment_bonus;
         }
         Some(score)
+    }
+
+    /// Drops a plan that ran to its end. A role is discharged here rather than
+    /// on a timer: you have done the thing you were asked to do, so you are no
+    /// longer holding it, and the conduct that told you how goes with it.
+    fn finish_active_plan(&mut self, resident: SimId) {
+        let finished = self
+            .active_plans
+            .remove(&resident)
+            .map(|plan| plan.intention);
+        let was_a_role = finished.is_some_and(|intention| {
+            self.intention_definitions
+                .iter()
+                .find(|definition| definition.id == intention)
+                .is_some_and(|definition| definition.source == IntentionSource::HoldingARole)
+        });
+        if was_a_role {
+            self.discharge_role(resident);
+        }
     }
 
     fn modifier_holds(&self, resident: SimId, condition: ModifierCondition) -> bool {
@@ -241,7 +267,7 @@ impl Simulation {
                 .get(&resident)
                 .and_then(|p| p.frames.last())
             else {
-                self.active_plans.remove(&resident);
+                self.finish_active_plan(resident);
                 return;
             };
             let (plan_id, index, state) = (frame.plan.clone(), frame.step, frame.state);
@@ -682,6 +708,13 @@ pub(crate) fn validate_conducts_answer_every_intention(
         {
             continue;
         }
+        // A role brings its own conduct with it when it is handed out, so
+        // nobody is expected to be able to answer one in advance. What is
+        // checked instead is that every role a coordinator can hand out does
+        // answer it — see `validate_roles_bring_their_own_conduct`.
+        if intention.source == IntentionSource::HoldingARole {
+            continue;
+        }
         let answered = person
             .conducts
             .iter()
@@ -721,4 +754,52 @@ pub(crate) fn index_definitions<T: Clone>(
     key: impl Fn(&T) -> DefinitionId,
 ) -> BTreeMap<DefinitionId, T> {
     items.iter().map(|item| (key(item), item.clone())).collect()
+}
+
+/// Checks that every role a coordinator can hand out actually equips the
+/// person to do it: a conduct that exists, answers the slot the role intention
+/// names, and names a plan that exists.
+///
+/// This is where the role case is caught, because the person-by-person check
+/// cannot see it — a role's conduct is not held until it is given.
+pub(crate) fn validate_roles_bring_their_own_conduct(
+    coordinators: &[CoordinatorDefinition],
+    intentions: &[IntentionDefinition],
+    conducts: &BTreeMap<DefinitionId, ConductAsset>,
+    plans: &BTreeMap<DefinitionId, PlanAsset>,
+) -> Result<(), ContentError> {
+    let slots = intentions
+        .iter()
+        .filter(|intention| intention.source == IntentionSource::HoldingARole)
+        .map(|intention| intention.conduct.clone())
+        .collect::<Vec<_>>();
+    for coordinator in coordinators {
+        for role in &coordinator.roles {
+            let answers = conducts.get(&role.conduct).is_some_and(|conduct| {
+                conduct
+                    .methods
+                    .iter()
+                    .any(|method| slots.contains(&method.slot))
+            });
+            if !answers {
+                return Err(ContentError::NoConductAnswersIntention {
+                    person: coordinator.id.clone(),
+                    intention: role.id.clone(),
+                    slot: role.conduct.clone(),
+                });
+            }
+            let Some(conduct) = conducts.get(&role.conduct) else {
+                continue;
+            };
+            for method in &conduct.methods {
+                if !plans.contains_key(&method.plan) {
+                    return Err(ContentError::MissingNeedPlan {
+                        conduct: conduct.id.clone(),
+                        plan: method.plan.clone(),
+                    });
+                }
+            }
+        }
+    }
+    Ok(())
 }

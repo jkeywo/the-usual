@@ -1,0 +1,42 @@
+// Village situations. A stage graph rather than a script: the thing moves
+// when a condition is met, and a date arriving with nothing done is as much
+// an outcome as a campaign is.
+(
+    initiatives: [
+        (
+            id: "initiative.pub_hours",
+            display_name: "the King's Head's application for later Friday hours",
+            proposer: "person.landlord",
+            opens_at: "stage.gathering_support",
+            stages: [
+                (
+                    id: "stage.gathering_support",
+                    notice: Some("The King's Head has applied for later hours on Fridays, and occasional music. Views to the licensing meeting at 21:00."),
+                    transitions: [
+                        // Enough of the village speaks up either way, and the
+                        // matter is effectively settled before the meeting.
+                        (to: "stage.granted", when: SupportAtLeast(2)),
+                        (to: "stage.refused", when: OppositionAtLeast(2)),
+                        // Otherwise the meeting happens regardless.
+                        (to: "stage.lapsed", when: OnOrAfter((hour: 21, minute: 0))),
+                    ],
+                ),
+                (
+                    id: "stage.granted",
+                    notice: Some("The King's Head has its later hours. There will be music on Fridays."),
+                    concluded: true,
+                ),
+                (
+                    id: "stage.refused",
+                    notice: Some("The King's Head's application was refused. Last orders stay where they were."),
+                    concluded: true,
+                ),
+                (
+                    id: "stage.lapsed",
+                    notice: Some("The licensing meeting came and went with barely a word said. The application lapsed."),
+                    concluded: true,
+                ),
+            ],
+        ),
+    ],
+)

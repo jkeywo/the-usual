@@ -1,0 +1,27 @@
+// Things that need more than one person.
+//
+// A role is handed out, not imposed. It becomes an ordinary intention on the
+// same table as hunger and tiredness, so a more pressing need still wins and
+// somebody can simply not turn up — which is the interesting outcome rather
+// than a defect.
+(
+    coordinators: [
+        (
+            id: "coordinator.celebrate_the_licence",
+            display_name: "marking the King's Head's later hours",
+            starts_when: "stage.granted",
+            roles: [
+                (
+                    id: "role.stand_a_round",
+                    display_name: "Stand a round at the bar",
+                    conduct: "conduct.filling_a_role",
+                ),
+                (
+                    id: "role.take_the_corner",
+                    display_name: "Get the corner seat before anybody else does",
+                    conduct: "conduct.take_the_corner",
+                ),
+            ],
+        ),
+    ],
+)

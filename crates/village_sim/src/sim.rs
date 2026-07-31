@@ -61,6 +61,24 @@ pub struct Simulation {
     /// ingredients that went in are counted.
     pub(crate) cooking_quality: BTreeMap<SimId, u8>,
     pub(crate) recipe_definitions: BTreeMap<DefinitionId, RecipeDefinition>,
+    pub(crate) initiative_definitions: BTreeMap<DefinitionId, InitiativeDefinition>,
+    /// How each village situation is going.
+    pub(crate) initiatives: BTreeMap<DefinitionId, InitiativeState>,
+    /// What is pinned to the noticeboard, which is the whole of what the
+    /// village has made public.
+    pub(crate) notices: Vec<(DefinitionId, String)>,
+    /// Which of those the household have actually read. The player learns of
+    /// an initiative on the same terms as anything else they are not
+    /// entitled to simply know.
+    pub(crate) read_notices: BTreeSet<DefinitionId>,
+    pub(crate) coordinator_definitions: BTreeMap<DefinitionId, CoordinatorDefinition>,
+    /// Coordinators that have already handed their roles out. Something that
+    /// needs several people is arranged once, not re-arranged every tick.
+    pub(crate) started_coordinators: BTreeSet<DefinitionId>,
+    /// Who is holding which role. A role is a request, not a state a person is
+    /// put into, so this is only ever read alongside the ordinary table of
+    /// intentions rather than instead of it.
+    pub(crate) role_assignments: BTreeMap<SimId, DefinitionId>,
     pub(crate) item_definitions: BTreeMap<DefinitionId, ItemDefinition>,
     pub(crate) occupancy: BTreeMap<TilePosition, SimId>,
     pub(crate) portal_occupancy: BTreeMap<DefinitionId, SimId>,
@@ -146,6 +164,10 @@ pub struct CottageSnapshot {
     pub portals: Vec<PortalDefinition>,
     pub objects: Vec<SmartObjectDefinition>,
     pub residents: Vec<ClientResidentSnapshot>,
+    /// What the household have read off the noticeboard. Posted notices they
+    /// have not read are absent, because learning of a village matter happens
+    /// by reading the board like anybody else.
+    pub notices: Vec<String>,
 }
 
 /// A resident as the player may see them. ECS entity IDs remain private, and
@@ -356,6 +378,32 @@ impl Simulation {
             recipe_definitions: index_definitions(&content.recipes.recipes, |recipe| {
                 recipe.id.clone()
             }),
+            initiative_definitions: index_definitions(
+                &content.initiatives.initiatives,
+                |initiative| initiative.id.clone(),
+            ),
+            initiatives: content
+                .initiatives
+                .initiatives
+                .iter()
+                .map(|initiative| {
+                    (
+                        initiative.id.clone(),
+                        InitiativeState {
+                            stage: initiative.opens_at.clone(),
+                            spoken: BTreeMap::new(),
+                        },
+                    )
+                })
+                .collect(),
+            notices: Vec::new(),
+            read_notices: BTreeSet::new(),
+            coordinator_definitions: index_definitions(
+                &content.coordinators.coordinators,
+                |coordinator| coordinator.id.clone(),
+            ),
+            started_coordinators: BTreeSet::new(),
+            role_assignments: BTreeMap::new(),
             item_definitions: index_definitions(&content.items.items, |item| item.id.clone()),
             occupancy: BTreeMap::new(),
             portal_occupancy: BTreeMap::new(),
@@ -412,6 +460,12 @@ impl Simulation {
                     position: placement.position,
                 });
             }
+            validate_roles_bring_their_own_conduct(
+                &content.coordinators.coordinators,
+                &simulation.intention_definitions,
+                &simulation.conduct_definitions,
+                &simulation.plan_definitions,
+            )?;
             validate_conducts_answer_every_intention(
                 person,
                 &simulation.intention_definitions,
@@ -437,6 +491,7 @@ impl Simulation {
             }
         }
 
+        simulation.refresh_notices();
         Ok(simulation)
     }
 
@@ -618,6 +673,12 @@ impl Simulation {
             portals: self.map.portals.clone(),
             objects: self.objects.values().cloned().collect(),
             residents,
+            notices: self
+                .notices
+                .iter()
+                .filter(|(id, _)| omniscient || self.read_notices.contains(id))
+                .map(|(_, notice)| notice.clone())
+                .collect(),
         }
     }
 
@@ -666,6 +727,28 @@ impl Simulation {
             .collect::<Vec<_>>();
         labels.sort_by_key(|label| std::cmp::Reverse(label.confidence));
         labels
+    }
+
+    /// Test and debug support for setting one side of a relationship.
+    pub fn set_relationship(
+        &mut self,
+        observer: SimId,
+        subject: SimId,
+        dimension: RelationshipDimension,
+        score: i16,
+    ) {
+        self.relationships
+            .entry((observer, subject))
+            .or_default()
+            .insert(dimension, score);
+    }
+
+    /// Whether a resident still has player work outstanding.
+    #[must_use]
+    pub fn resident_has_open_task(&self, resident: SimId) -> bool {
+        self.player_task_queue
+            .get(&resident)
+            .is_some_and(|queue| !queue.is_empty())
     }
 
     /// Whether a tile can be entered, taking walls and solid furniture into
@@ -975,6 +1058,8 @@ impl Simulation {
         self.update_needs();
         self.run_autonomy();
         self.settle_arrivals();
+        self.advance_initiatives();
+        self.advance_coordinators();
         self.dispatch_player_queues();
         self.tick_go_to();
         self.tick_object_uses();
@@ -1705,6 +1790,7 @@ impl Simulation {
                 .values()
                 .any(|definition| *definition == request.object)
                 .then(|| request.object.clone());
+            let used_affordance = request.affordance.clone();
             self.emit(WorldEventKind::ObjectUseStarted {
                 resident: request.resident,
                 object: request.object,
@@ -1715,6 +1801,13 @@ impl Simulation {
             }
             if let Some(host) = spoken_to {
                 self.deliver_invitation_from(&host);
+                // Having a word with somebody whose application is out is how
+                // a view gets voiced. Nothing is voiced by anyone who has no
+                // view worth the name.
+                self.speak_on_initiatives_proposed_by(&host, participant);
+            }
+            if used_affordance == DefinitionId::new("affordance.read_the_board") {
+                self.read_the_noticeboard(participant);
             }
         }
     }

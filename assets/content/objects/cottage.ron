@@ -155,6 +155,25 @@
             slots: [],
             affordances: [],
         ),
+        // The village noticeboard, out on the lane. What is pinned to it is
+        // the whole of what the village has made public.
+        (
+            id: "object.village_noticeboard",
+            display_name: "The noticeboard",
+            solid: true,
+            object_type: "object_type.noticeboard",
+            position: (place: 3, x: 10, y: 4),
+            slots: [(id: "slot.read")],
+            affordances: [
+                (
+                    id: "affordance.read_the_board",
+                    display_name: "Read the noticeboard",
+                    slot: "slot.read",
+                    capability: Hands,
+                    duration_ticks: 3,
+                ),
+            ],
+        ),
         // The King's Head bar. Its single service slot is the contested
         // resource for pub visits.
         (

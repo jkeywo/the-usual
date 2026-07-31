@@ -99,6 +99,33 @@ pub(crate) fn semantic_event_label(
             "The neighbour on the doorstep invites the household to the {} quiz.",
             format_clock(*event_at)
         )),
+        WorldEventKind::RoleAccepted { resident, .. } => Some(format!(
+            "{} is asked to help with something.",
+            resident_name(*resident)
+        )),
+        WorldEventKind::RoleDischarged { resident, .. } => {
+            Some(format!("{} has done their bit.", resident_name(*resident)))
+        }
+        WorldEventKind::NoticeRead { resident, .. } => Some(format!(
+            "{} reads the noticeboard.",
+            resident_name(*resident)
+        )),
+        WorldEventKind::SpokeOnInitiative {
+            resident, stance, ..
+        } => Some(format!(
+            "{} {} the King's Head's application.",
+            resident_name(*resident),
+            match stance {
+                village_sim::Stance::For => "speaks up for",
+                village_sim::Stance::Against => "objects to",
+            }
+        )),
+        WorldEventKind::InitiativeMoved { stage, .. } => Some(match stage.0.as_str() {
+            "stage.granted" => "The King's Head has its later hours.".to_owned(),
+            "stage.refused" => "The King's Head's application was refused.".to_owned(),
+            "stage.lapsed" => "The licensing meeting passed with barely a word said.".to_owned(),
+            _ => return None,
+        }),
         WorldEventKind::QuizArrived { resident } => Some(format!(
             "{} arrived at the King's Head for the quiz.",
             resident_name(*resident)
@@ -248,13 +275,20 @@ pub(crate) fn selected_status_text(selected: Option<SimId>, snapshot: &CottageSn
             || "Select a newcomer to inspect them.".to_owned(),
             resident_status_text,
         );
-    if snapshot.household_knows_pargeter_custom {
-        format!(
-            "{base}\n\nThe household learned: the corner seat is Mr Pargeter's (he got the news about the pig there)."
-        )
+    let board = if snapshot.notices.is_empty() {
+        String::new()
     } else {
-        base
-    }
+        format!(
+            "\n\nOn the noticeboard:\n- {}",
+            snapshot.notices.join("\n- ")
+        )
+    };
+    let learned = if snapshot.household_knows_pargeter_custom {
+        "\n\nThe household learned: the corner seat is Mr Pargeter's (he got the news about the pig there)."
+    } else {
+        ""
+    };
+    format!("{base}{learned}{board}")
 }
 
 pub(crate) fn resident_status_text(resident: &village_sim::ClientResidentSnapshot) -> String {

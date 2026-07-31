@@ -215,12 +215,37 @@ entities:
 
   - component: initiative-system
     core:
-      status: proposed
+      status: implemented
       confidence: confirmed
       title: Village Initiatives
-      summary: Persistent, branching entities model longer-lived situations proposed and advanced by agents and institutions under calendar pressure.
-      references: [social-consequences, cottage-arrival-scenario]
+      summary: "A situation larger than one person is a persistent entity with a branching graph of stages. It advances when a stage's authored condition is met — enough support gathered, enough opposition raised, a date arrived — rather than by a script deciding what happens next. Residents move it by acting on it, and what they do comes from what they already think, so the same machinery serves the pub's licence application and whatever comes after it without either being written into the engine."
+      references: [social-consequences, cottage-arrival-scenario, initiative-stances, village-calendar]
 
+    implementation:
+      status: declared
+      paths: [crates/village_sim/src/initiatives.rs, crates/village_sim/src/content.rs, assets/content/initiatives/cottage.ron]
+  - component: initiative-stances
+    core:
+      status: implemented
+      confidence: confirmed
+      title: Stance Read From Evidence
+      summary: "Where somebody stands on a village question is worked out from what they already hold about the people involved — the relationship ledger and the labels the belief model produced — rather than stored as an opinion of their own. Nobody has a hidden support number that some other system set. It follows that the household's stance is inferred the same way, so a player who wants the licence granted must change what their household thinks of the landlord rather than click a lever, and somebody who has never met him has no stance at all rather than a neutral one."
+      references: [relationship-ledger, emergent-labels, initiative-system]
+
+    implementation:
+      status: declared
+      paths: [crates/village_sim/src/initiatives.rs, crates/village_sim/src/sim.rs]
+  - component: village-calendar
+    core:
+      status: implemented
+      confidence: confirmed
+      title: Dates That Press
+      summary: A stage may carry a date by which it must resolve. Reaching it forces the initiative on whether or not anybody did anything, so a deadline is pressure rather than decoration and neglect is itself an outcome. The clock that drives it is the ordinary in-world day clock, so a deadline is the same kind of thing as the pub's opening time.
+      references: [world-time, initiative-system]
+
+    implementation:
+      status: declared
+      paths: [crates/village_sim/src/initiatives.rs, assets/content/initiatives/cottage.ron]
   - component: content-registry
     core:
       status: implemented
