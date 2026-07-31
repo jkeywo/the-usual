@@ -5,19 +5,38 @@
     invitations: [
         (
             host: "person.neighbour",
+            // Sylvia sets off at 16:30 and waits on the doorstep, just inside
+            // the front door, until somebody speaks to her.
             invite_at: (hour: 16, minute: 30),
+            call_at_tile: (place: 0, x: 11, y: 1),
             event_at: (hour: 19, minute: 0),
-            venue_tile: (floor: 0, x: 24, y: 18),
+            // The household gathers inside the King's Head, not at a spot on
+            // the open ground.
+            venue_tile: (place: 2, x: 8, y: 6),
         ),
     ],
     people: [
         "person.newcomer_a",
         "person.newcomer_b",
+        "person.neighbour",
     ],
     map: "map.cottage",
-    objects: ["object.cottage_toilet", "object.kings_head_bar", "object.pargeter_seat"],
+    objects: [
+        "object.cottage_toilet",
+        "object.cottage_kitchen_sink",
+        "object.cottage_stove",
+        "object.cottage_table",
+        "object.cottage_sofa",
+        "object.cottage_hearth",
+        "object.cottage_bed",
+        "object.cottage_wardrobe",
+        "object.kings_head_bar",
+        "object.pargeter_seat",
+    ],
     placements: [
-        (person: "person.newcomer_a", position: (floor: 0, x: 1, y: 1)),
-        (person: "person.newcomer_b", position: (floor: 0, x: 2, y: 2)),
+        (person: "person.newcomer_a", position: (place: 0, x: 1, y: 1)),
+        (person: "person.newcomer_b", position: (place: 0, x: 2, y: 2)),
+        // Sylvia starts out along the lane and walks over at 16:30.
+        (person: "person.neighbour", position: (place: 3, x: 12, y: 2)),
     ],
 )

@@ -48,7 +48,3 @@ pub const PUB_OPENS_AT: TimeOfDay = TimeOfDay {
     hour: 17,
     minute: 0,
 };
-
-/// A resident on the ground floor at or beyond this column is inside the pub
-/// region, and so may witness what happens there.
-pub(crate) const PUB_REGION_MIN_X: i32 = 20;

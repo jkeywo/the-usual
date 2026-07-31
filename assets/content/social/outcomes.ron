@@ -1,0 +1,51 @@
+// What the corner-seat moment does to the people involved.
+//
+// Salience is how sharply the memory is felt; it drains every tick and the
+// memory lapses at nothing. At one tick per in-world minute, 90 salience
+// draining by 1 is an hour and a half of being remembered. The relationship
+// entries it writes outlast it — the evening is forgotten before the faint
+// sense that someone made a fool of themselves is.
+//
+// The village is forgiving, so the numbers are small. Taking a seat is a
+// gaffe, not a betrayal.
+(
+    // Rowan knows perfectly well what he has done.
+    took_pargeter_seat: (
+        salience: 90,
+        salience_decay_per_tick: 1,
+        // He is visibly mortified for about a quarter of an hour.
+        moment_ticks: 15,
+        relationship: [
+            // Held about himself: a little less comfortable in the room.
+            (dimension: Comfort, delta: -8),
+            (dimension: Familiarity, delta: 3),
+        ],
+    ),
+    // Everyone who saw it thinks slightly less of him, and is slightly more
+    // acquainted with him for having seen it.
+    witnessed_pargeter_seat: (
+        salience: 70,
+        salience_decay_per_tick: 1,
+        // The tutting passes sooner than the mortification.
+        moment_ticks: 10,
+        relationship: [
+            (dimension: Respect, delta: -6),
+            (dimension: Grievance, delta: 4),
+            (dimension: Familiarity, delta: 5),
+        ],
+    ),
+    // How readily somebody decides you are a nuisance, and how long it takes
+    // them to stop thinking so. One incident is not enough — it takes three
+    // to cross the threshold — and confidence ebbs, so somebody who behaves
+    // themselves is eventually given the benefit of the doubt again.
+    //
+    // The gap between entering at 60 and leaving at 35 is deliberate: without
+    // it a person hovering at the line would be labelled and unlabelled on
+    // alternate ticks.
+    disapproval: (
+        confidence_per_evidence: 25,
+        confidence_decay_per_tick: 1,
+        enter_at: 60,
+        exit_at: 35,
+    ),
+)

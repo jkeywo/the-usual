@@ -280,6 +280,142 @@ entities:
       summary: Persistent Initiative entities represent larger local situations with systemic predicates, branching state graphs, calendar pressures, stakeholder actions, and knowledge-aware public surfaces rather than bespoke scripted chains.
       references: [initiative-system, social-consequences]
 
+  - decision: places-are-named-content-surfaces
+    core:
+      status: accepted
+      confidence: confirmed
+      title: Places Are Named in Content, Not Inferred from Coordinates
+      summary: The map asset names every surface it defines, so a place is authored content rather than a bare storey index or a coordinate range hard-coded in Rust. The simulation asks whether a resident is in a named place; the client enumerates and switches places from the loaded map instead of assuming two floors. This replaces the interim pub region constant, which decided membership of the King's Head by testing a minimum x coordinate.
+      references: [named-places, tile-navigation, content-registry]
+
+  - decision: persons-are-interaction-targets
+    core:
+      status: accepted
+      confidence: confirmed
+      title: Persons Expose Affordances Like Smart Objects
+      summary: Interacting with a person reuses the smart-object slot, capability, and priority arbitration rather than introducing a parallel conversation system. Every person carries authored affordances — talk is the first — so household and non-household residents are addressed by one mechanism and contention over someone's attention is arbitrated exactly as contention over a toilet is. Dialogue content, topics, and refusal are later work layered on this boundary, not a second path around it.
+      references: [person-interaction, smart-objects, capability-arbitration, agent-autonomy]
+
+  - decision: one-generic-object-use-command
+    core:
+      status: accepted
+      confidence: confirmed
+      title: A Single Player Command for Using Anything
+      summary: The player command boundary carries QueueUseObject naming an object and affordance, replacing the toilet-specific QueueUseToilet. A fixture is reachable in play precisely when it is authored and drawn, so the King's Head bar and Mr Pargeter's seat need no bespoke command, no bespoke button, and no engine call that only tests can make. The client targets fixtures by clicking them rather than through one hard-coded action button.
+      references: [player-command-boundary, village-client, smart-objects]
+
+  - decision: saves-store-runtime-state-against-a-content-digest
+    core:
+      status: accepted
+      confidence: confirmed
+      title: A Save Records What Happened, Not Where It Happened
+      summary: "A save carries runtime state only — the roster, in-flight plans, queues, claims, moments, memories, relationships, beliefs, and the event ledger — and never the authored village. Content is reloaded from assets on restore, and the save carries a digest of the content it was played against so a mismatch is refused with a reason rather than restoring residents into walls. It rides in a vellum-save Progress record, which supplies the format number, the self-hash, and the migration seam. The seam is established while the chain is still empty, because the cheapest time to add one is before it is needed."
+      references: [active-plan-save-load, simulation-persistence, snapshots-and-event-ledger]
+
+  - decision: replay-as-save-is-not-for-this-game
+    core:
+      status: accepted
+      confidence: confirmed
+      title: Snapshots, Not a Command Log
+      summary: "The fleet's other simulations save a seed plus the log of accepted commands and replay it on load, and vellum-replay states that contract. The Usual does not, for two reasons that are structural rather than preference: it advances on a fixed tick rather than on commands, so a log would have to encode the passage of time as commands; and a plan caught mid-stride is exactly what this milestone must preserve, which a replay reconstructs rather than stores. vellum-save's Run half and its divergence Ledger are therefore deliberately unused. The event ledger this game keeps is a semantic log for the interface and for social consequence, and is not the same object."
+      references: [active-plan-save-load, simulation-persistence, tick-driver]
+
+  - decision: labels-use-entry-and-exit-thresholds
+    core:
+      status: accepted
+      confidence: confirmed
+      title: Two Thresholds, Never One
+      summary: A label is applied at one confidence threshold and removed at a lower one. A single threshold would let somebody hold and lose a reputation on alternate ticks while their confidence hovered at the boundary, which reads as the simulation twitching rather than as an opinion. The same shape already governs autonomous intentions, so this follows that idiom rather than introducing a second way of expressing the same idea.
+      references: [emergent-labels, agent-autonomy, belief-and-label-model]
+
+  - decision: confidence-ebbs-so-reputations-lift
+    core:
+      status: accepted
+      confidence: confirmed
+      title: A Reputation Nobody Renews Fades
+      summary: Belief confidence drains a little each tick, so a label lifts on its own once nothing happens to renew it. Without an ebb there is no way back from a first impression, and a village where one bad evening marks somebody permanently is not the one this game is about. It also gives the trend something to report — a belief can be observed hardening or softening rather than only being present or absent.
+      references: [emergent-labels, setting-direction, salience-is-what-makes-a-slight-ordinary]
+
+  - decision: traits-weight-forgetting-in-integers
+    core:
+      status: accepted
+      confidence: confirmed
+      title: Temperament Is a Ratio, Not a Float
+      summary: A trait that changes how fast someone forgets is authored as an integer numerator and denominator, and decay is computed in integer arithmetic. Floating point would make the rate at which a village grudge fades depend on the machine it faded on, and that rate is carried in a save — a difference of one ulp is a save that reloads into a subtly different evening. The fleet reaches the same conclusion elsewhere, which is why vellum's scripting is configured without floats at all.
+      references: [personal-traits, episodic-memory, active-plan-save-load]
+
+  - decision: the-knowledge-boundary-is-structural
+    core:
+      status: accepted
+      confidence: confirmed
+      title: What the Player Cannot See Is Not Sent
+      summary: A resident's private state is withheld by being absent from the read model rather than by the client declining to display it. Everything the player may not know about someone outside the household — their needs, intentions, orders, moments, memories, and what they hold about other people — lives in one optional block that is simply not populated for them. A conditional the presentation layer had to honour would be one refactor away from leaking, and the earlier read model did leak, handing the client a neighbour's memories the moment she was spawned. The omniscient developer view is a separate projection rather than a flag on this one, for the same reason.
+      references: [household-knowledge-projection, knowledge-aware-presentation, village-client]
+
+  - decision: salience-is-what-makes-a-slight-ordinary
+    core:
+      status: accepted
+      confidence: confirmed
+      title: Memories Fade on a Salience Score
+      summary: "An episodic memory is not a permanent fact: it carries a salience that decays each tick from an authored rate per kind of memory, and lapses when that reaches nothing. The village is meant to be forgiving, so an ordinary embarrassment stops mattering on its own without anything having to clear it. The relationship entry a memory wrote survives its lapse, which is how a slight can leave a residue after the moment itself is forgotten. Trait-weighted decay is deferred until residents have traits."
+      references: [episodic-memory, social-consequences, setting-direction]
+
+  - decision: relationships-are-directional-and-multidimensional
+    core:
+      status: accepted
+      confidence: confirmed
+      title: No Single Opinion Number
+      summary: A relationship entry is held by one person about another and scored across eight named dimensions, rather than as one symmetric score. Someone can be respected and disliked at once, and the person who caused offence need hold nothing at all in return. Deltas are authored per event so the arithmetic of a social consequence sits in content next to the prose describing it. Emergent labels read this ledger rather than replacing it.
+      references: [relationship-ledger, relationship-memory-belief-model, social-consequences]
+
+  - decision: invitations-are-delivered-in-person
+    core:
+      status: accepted
+      confidence: confirmed
+      title: An Invitation Arrives at the Door, Not on the Clock
+      summary: The in-world clock sends an inviting neighbour to the household's doorstep; it does not publish the invitation. That happens only when someone talks to them, through the ordinary person affordance. An earlier cut fired NeighbourInvitation directly from the clock, which meant the household learned of the quiz from nobody and the caller was an off-screen name. Nothing is delivered if the door goes unanswered, so the neighbour waiting there is a piece of pressure the player can see.
+      references: [first-friday-invitation, neighbour-caller, person-interaction, world-time]
+
+  - decision: commitments-are-dormant-autonomous-pursuits
+    core:
+      status: accepted
+      confidence: confirmed
+      title: A Commitment Is an Ordinary Intention That Waits
+      summary: Accepting an invitation records a time-bound commitment that sits dormant in the Autonomous band until its hour, then travels to the venue like any other pursuit. It yields to a player order and to an active bodily need rather than overriding them, and it is not cancelled by yielding — it stays held, ready to resume once the queue clears. Attendance is therefore something the household drifts towards under pressure rather than a script that seizes control at the appointed minute.
+      references: [first-friday-invitation, agent-autonomy, action-priority-bands]
+
+  - decision: events-become-per-observer-perceptions
+    core:
+      status: accepted
+      confidence: confirmed
+      title: One Event, Different Perceptions
+      summary: A witnessed event does not produce a single shared record. It forms a distinct perception for each person according to their part in it — the one who sat in the corner seat remembers sitting in it, each co-present witness remembers tutting at it — and separately establishes what the household as a whole now knows. Co-presence is membership of the same authored place. This per-observer shape is what later memories, relationship ledgers, and beliefs attach to, so it is settled before any of them are built.
+      references: [initial-social-consequences, social-consequences, world-events, named-places]
+
+  - decision: right-click-offers-authored-interactions
+    core:
+      status: accepted
+      confidence: confirmed
+      title: Interactions Are Offered, Not Guessed
+      summary: Right-clicking a person or a fixture opens a menu built from that target's authored affordances, titled with its authored display name and labelled with authored verb phrases. The client never invents prose and never picks an interaction on the player's behalf, so what is offered is exactly what the simulation would accept. Right-clicking bare ground remains a move order, and left-click remains household selection. Fixtures authored without affordances are not targets at all.
+      references: [village-client, person-interaction, one-generic-object-use-command, smart-objects]
+
+  - decision: the-camera-cannot-lose-the-village
+    core:
+      status: accepted
+      confidence: confirmed
+      title: The View Always Holds Its Place
+      summary: Switching to a place recentres the camera on it, and panning is bounded so at least one tile of the focused place stays on screen. On an axis where the place already fits in the viewport it is centred rather than allowed to drift into a corner. Places are laid out apart from one another in world space, so without this a player who switched place or panned too far was shown empty sky and had no way to find their way back.
+      references: [village-client, named-places, pixel-art-presentation]
+
+  - decision: use-orders-walk-to-their-fixture
+    core:
+      status: accepted
+      confidence: confirmed
+      title: A Use Order Is Navigate-Then-Use
+      summary: A player use order walks its resident to the fixture's tile and only then claims the slot. The order stays at the head of the resident's queue for the approach, so arriving hands over to the use rather than completing the task, and cancelling during the walk still cancels the order. While the toilet was the only orderable fixture this was invisible; once any authored object became orderable, an unsituated order would have let someone in the cottage be served at the King's Head bar through two walls and a lane. Direct engine requests remain unsituated, so claim-protocol tests can still isolate arbitration from movement.
+      references: [player-command-boundary, tile-navigation, smart-objects, one-generic-object-use-command]
+
   - decision: initial-needs-and-recipes
     core:
       status: accepted

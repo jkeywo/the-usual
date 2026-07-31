@@ -14,7 +14,54 @@ pub struct PersonDefinition {
     pub needs: Vec<NeedDefinition>,
     #[serde(default)]
     pub conducts: Vec<DefinitionId>,
+    /// Whether this person is one of the player's household. Only the
+    /// household takes orders; everyone else is dealt with by interacting with
+    /// them. It defaults true so the newcomers need not declare it.
+    #[serde(default = "default_household")]
+    pub household: bool,
+    /// The slots and affordances this person exposes as an interaction target.
+    /// They are the same shapes a placed object uses, so talking to someone is
+    /// arbitrated by the machinery that arbitrates queueing for a toilet.
+    #[serde(default)]
+    pub slots: Vec<ObjectSlotDefinition>,
+    #[serde(default)]
+    pub affordances: Vec<ObjectAffordanceDefinition>,
+    /// Authored temperament. The first traits colour how quickly this person
+    /// lets a thing go.
+    #[serde(default)]
+    pub traits: Vec<PersonTrait>,
 }
+
+/// A person's authored temperament. Kept a closed set rather than free-form
+/// ids, because each one has to mean something to the simulation before it is
+/// worth authoring.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub enum PersonTrait {
+    /// Holds on to things. Memories fade more slowly.
+    ThinSkinned,
+    /// Lets things go. Memories fade more quickly.
+    Forgiving,
+}
+
+impl PersonTrait {
+    /// How this trait scales memory decay, as `(numerator, denominator)`.
+    /// Integer arithmetic throughout — see `traits-weight-forgetting-in-integers`.
+    #[must_use]
+    pub fn decay_weight(self) -> (u32, u32) {
+        match self {
+            Self::ThinSkinned => (1, 2),
+            Self::Forgiving => (2, 1),
+        }
+    }
+}
+
+pub(crate) fn default_household() -> bool {
+    true
+}
+
+/// The object type every interactable person is registered under, so the
+/// client can tell a person apart from the furniture.
+pub const PERSON_OBJECT_TYPE: &str = "object_type.person";
 
 /// The intentionally small first need schema. More needs will use the same
 /// authored shape once Cottage Contention is proven.
@@ -71,10 +118,13 @@ pub struct ScenarioDefinition {
 /// never overrides autonomy directly.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct InvitationDefinition {
-    /// The neighbour extending the invitation. It need not be a spawned
-    /// resident in this slice; the off-screen host is recorded for later work.
+    /// The neighbour extending the invitation. They are a spawned resident who
+    /// walks to the household's door and waits to be spoken to.
     pub host: DefinitionId,
-    /// The in-world time the invitation is delivered.
+    /// The tile the host calls at — the household's doorstep. They set off for
+    /// it at `invite_at` and wait there.
+    pub call_at_tile: TilePosition,
+    /// The in-world time the host sets out to deliver the invitation.
     pub invite_at: TimeOfDay,
     /// The in-world time of the event the household is invited to.
     pub event_at: TimeOfDay,
@@ -84,10 +134,77 @@ pub struct InvitationDefinition {
     pub venue_tile: TilePosition,
 }
 
+/// How a witnessed social event lands on the people who saw it. Both the sting
+/// of the memory and the arithmetic of the relationship it moves are authored,
+/// so a consequence sits in content beside the prose that describes it.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct SocialOutcomeDefinition {
+    /// The salience the memory forms at, and how much of it drains per tick.
+    /// A memory lapses when its salience reaches nothing.
+    pub salience: u8,
+    pub salience_decay_per_tick: u8,
+    /// How many ticks the moment lasts — how long the person is visibly caught
+    /// up in it, as distinct from how long they remember it.
+    pub moment_ticks: u32,
+    /// Directional changes the observer records about the subject.
+    #[serde(default)]
+    pub relationship: Vec<RelationshipDeltaDefinition>,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct RelationshipDeltaDefinition {
+    pub dimension: RelationshipDimension,
+    pub delta: i16,
+}
+
+/// The authored social consequences of the corner-seat moment. Milestone 3
+/// generalises this to a table keyed by event; the narrow first cut carries the
+/// one witnessed event the simulation produces.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct SocialOutcomesAsset {
+    /// How it lands on the person who sat down.
+    pub took_pargeter_seat: SocialOutcomeDefinition,
+    /// How it lands on each person who saw them do it.
+    pub witnessed_pargeter_seat: SocialOutcomeDefinition,
+    /// How disapproval accumulates into a label and how it lifts again.
+    pub disapproval: BeliefDefinition,
+}
+
+/// The arithmetic of coming to think something of somebody. Authored because
+/// how readily a village decides you are a nuisance is a matter of tone.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct BeliefDefinition {
+    /// Confidence gained from one witnessed incident.
+    pub confidence_per_evidence: u8,
+    /// Confidence lost each tick when nothing renews it, so a reputation
+    /// nobody keeps alive lifts on its own.
+    pub confidence_decay_per_tick: u8,
+    /// The label is applied at or above this confidence.
+    pub enter_at: u8,
+    /// And removed only at or below this one. Lower than `enter_at`, so an
+    /// opinion at the boundary does not flicker on and off.
+    pub exit_at: u8,
+}
+
+impl SocialOutcomesAsset {
+    /// How fast a memory of this perception fades.
+    #[must_use]
+    pub fn decay_for(&self, perception: ClientPerception) -> Option<u8> {
+        match perception {
+            ClientPerception::TookPargeterSeat => {
+                Some(self.took_pargeter_seat.salience_decay_per_tick)
+            }
+            ClientPerception::WitnessedPargeterSeat => {
+                Some(self.witnessed_pargeter_seat.salience_decay_per_tick)
+            }
+        }
+    }
+}
+
 /// A resident's accepted, time-bound commitment to attend an event. It is a
 /// normal autonomous pursuit that yields to player orders and bodily needs; it
 /// never overrides autonomy.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Deserialize, serde::Serialize)]
 pub(crate) struct QuizCommitment {
     pub(crate) destination: TilePosition,
     pub(crate) active_from: TimeOfDay,
@@ -100,39 +217,164 @@ pub struct ResidentPlacement {
     pub position: TilePosition,
 }
 
-/// A tile in the layered authoritative map.
+/// A tile in the layered authoritative map. `place` is the index of the
+/// authored place the tile belongs to; it carries no ordering meaning, so the
+/// King's Head is a place beside the cottage rather than a storey above it.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
 pub struct TilePosition {
-    pub floor: u8,
+    pub place: u8,
     pub x: i32,
     pub y: i32,
 }
 
-/// A single floor's navigable bounds and non-walkable tiles.
+/// One named surface of the map, drawn as ASCII rows so an interior can be
+/// read and rearranged by eye instead of as a list of blocked coordinates.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-pub struct FloorDefinition {
-    pub floor: u8,
-    pub width: i32,
-    pub height: i32,
-    #[serde(default)]
-    pub blocked: Vec<TilePosition>,
+pub struct PlaceDefinition {
+    pub id: DefinitionId,
+    /// The player-facing name of the place, authored rather than derived, so
+    /// the client never has to invent a label for a surface index.
+    pub display_name: String,
+    pub place: u8,
+    /// The layout, top row first. `#` is a wall and any other character is
+    /// walkable, so the authored art reads the way the place is drawn.
+    pub rows: Vec<String>,
 }
 
-/// An occupiable connection between two map tiles.
+/// The character marking an impassable tile in an authored layout.
+pub const WALL: u8 = b'#';
+
+impl PlaceDefinition {
+    /// The width of the widest row. Ragged rows are rejected by validation, so
+    /// after that this is every row's width.
+    #[must_use]
+    pub fn width(&self) -> i32 {
+        self.rows.iter().map(|row| row.len()).max().unwrap_or(0) as i32
+    }
+
+    #[must_use]
+    pub fn height(&self) -> i32 {
+        self.rows.len() as i32
+    }
+
+    /// Whether a tile is a wall. `y` counts up from the bottom while rows are
+    /// authored top-down, so the first row is the top of the place as drawn.
+    #[must_use]
+    pub fn is_wall(&self, x: i32, y: i32) -> bool {
+        let Ok(row_index) = usize::try_from(self.height() - 1 - y) else {
+            return true;
+        };
+        let Some(row) = self.rows.get(row_index) else {
+            return true;
+        };
+        usize::try_from(x)
+            .ok()
+            .and_then(|x| row.as_bytes().get(x))
+            .is_none_or(|tile| *tile == WALL)
+    }
+}
+
+/// An occupiable connection between two map tiles. Stairs and doors are the
+/// same mechanism: both are thresholds arbitrated as a single occupant at a
+/// time, so the only way between two places is through one.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct PortalDefinition {
     pub id: DefinitionId,
+    /// How the client should draw the threshold. Presentation only; the
+    /// simulation treats every portal identically.
+    #[serde(default)]
+    pub kind: PortalKind,
+    /// What the player calls this threshold — "The stairs", "The front door".
+    #[serde(default)]
+    pub display_name: String,
+    /// What crossing it is called from each end. A place index carries no
+    /// ordering, so which way is upstairs and which way is out cannot be
+    /// derived — it is authored. `from_label` is offered to someone standing
+    /// at `from`, `to_label` to someone standing at `to`.
+    #[serde(default)]
+    pub from_label: String,
+    #[serde(default)]
+    pub to_label: String,
     pub from: TilePosition,
     pub to: TilePosition,
     pub traversal_ticks: u8,
 }
 
-/// A data-authored layered map.
+impl PortalDefinition {
+    /// The far side of this threshold from a tile, with the label for making
+    /// that crossing, when the tile is one of its ends.
+    #[must_use]
+    pub fn crossing_from(&self, tile: TilePosition) -> Option<(&str, TilePosition)> {
+        if tile == self.from {
+            Some((self.from_label.as_str(), self.to))
+        } else if tile == self.to {
+            Some((self.to_label.as_str(), self.from))
+        } else {
+            None
+        }
+    }
+}
+
+/// What sort of threshold a portal is. The simulation does not branch on this;
+/// it exists so the client can draw a stair as a stair and a door as a door.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+pub enum PortalKind {
+    #[default]
+    Stairs,
+    Door,
+}
+
+/// A data-authored map of named places joined by thresholds.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct MapAsset {
     pub id: DefinitionId,
-    pub floors: Vec<FloorDefinition>,
+    pub places: Vec<PlaceDefinition>,
     pub portals: Vec<PortalDefinition>,
+}
+
+impl MapAsset {
+    /// The place a surface index names, if the map authors one.
+    #[must_use]
+    pub fn place(&self, index: u8) -> Option<&PlaceDefinition> {
+        self.places.iter().find(|place| place.place == index)
+    }
+
+    /// Rejects a map whose places collide on a surface index or whose portals
+    /// lead somewhere no place defines. Both would otherwise fail silently as
+    /// a resident who cannot be drawn or a threshold onto nothing.
+    pub(crate) fn validate(&self) -> Result<(), ContentError> {
+        let mut seen = std::collections::BTreeSet::new();
+        for place in &self.places {
+            if !seen.insert(place.place) {
+                return Err(ContentError::DuplicatePlaceIndex {
+                    map: self.id.clone(),
+                    index: place.place,
+                });
+            }
+            // A short row would silently become wall, turning a typo in the
+            // layout into an unreachable corner of the map.
+            if place
+                .rows
+                .iter()
+                .any(|row| row.len() != place.width() as usize)
+            {
+                return Err(ContentError::RaggedPlaceLayout {
+                    place: place.id.clone(),
+                });
+            }
+        }
+        for portal in &self.portals {
+            for endpoint in [portal.from, portal.to] {
+                if self.place(endpoint.place).is_none() {
+                    return Err(ContentError::PortalLeavesTheMap {
+                        portal: portal.id.clone(),
+                        endpoint,
+                    });
+                }
+            }
+        }
+        Ok(())
+    }
 }
 
 /// A capability exclusively used by a primitive while it is executing.
@@ -151,6 +393,11 @@ pub struct ObjectSlotDefinition {
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct ObjectAffordanceDefinition {
     pub id: DefinitionId,
+    /// How this interaction is offered to the player, as a verb phrase — "Use
+    /// the toilet", "Order a drink". Authored here because player-facing prose
+    /// never belongs in simulation logic.
+    #[serde(default)]
+    pub display_name: String,
     pub slot: DefinitionId,
     pub capability: Capability,
     pub duration_ticks: u8,
@@ -160,6 +407,10 @@ pub struct ObjectAffordanceDefinition {
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct SmartObjectDefinition {
     pub id: DefinitionId,
+    /// What the player calls this thing. It heads the interaction menu, so it
+    /// is authored rather than derived from the id.
+    #[serde(default)]
+    pub display_name: String,
     pub object_type: DefinitionId,
     pub position: TilePosition,
     pub slots: Vec<ObjectSlotDefinition>,
@@ -205,6 +456,7 @@ pub struct ScenarioContent {
     pub objects: ObjectsAsset,
     pub conducts: Vec<ConductAsset>,
     pub plans: Vec<PlanAsset>,
+    pub social_outcomes: SocialOutcomesAsset,
 }
 
 impl ScenarioContent {
@@ -218,6 +470,7 @@ impl ScenarioContent {
         let objects = load_ron(content_root.join("objects/cottage.ron"))?;
         let conducts = vec![load_ron(content_root.join("conducts/human.ron"))?];
         let plans = vec![load_ron(content_root.join("plans/toilet_need.ron"))?];
+        let social_outcomes = load_ron(content_root.join("social/outcomes.ron"))?;
         Ok(Self {
             scenario,
             people,
@@ -225,6 +478,7 @@ impl ScenarioContent {
             objects,
             conducts,
             plans,
+            social_outcomes,
         })
     }
 
@@ -247,6 +501,7 @@ impl ScenarioContent {
             objects: embedded!("objects/cottage.ron"),
             conducts: vec![embedded!("conducts/human.ron")],
             plans: vec![embedded!("plans/toilet_need.ron")],
+            social_outcomes: embedded!("social/outcomes.ron"),
         })
     }
 }
@@ -293,6 +548,20 @@ pub enum ContentError {
     WrongMap {
         expected: DefinitionId,
         actual: DefinitionId,
+    },
+    #[error("map {map:?} defines more than one place at surface index {index}")]
+    DuplicatePlaceIndex { map: DefinitionId, index: u8 },
+    #[error("place {place:?} has rows of differing widths")]
+    RaggedPlaceLayout { place: DefinitionId },
+    #[error("portal {portal:?} has endpoint {endpoint:?} in a place the map does not define")]
+    PortalLeavesTheMap {
+        portal: DefinitionId,
+        endpoint: TilePosition,
+    },
+    #[error("object {object:?} is placed at {position:?}, which is not a walkable tile")]
+    ObjectInsideAWall {
+        object: DefinitionId,
+        position: TilePosition,
     },
     #[error("scenario is missing a placement for person definition {0:?}")]
     MissingPlacement(DefinitionId),

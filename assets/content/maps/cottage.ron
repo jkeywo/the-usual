@@ -1,14 +1,123 @@
+// The First Friday map. Each place is authored as ASCII rows, top row first:
+// `#` is a wall and every other character is walkable, so a layout can be read
+// and rearranged by eye. Places are joined only by portals, so the stair and
+// the two doors are the only ways between them.
 (
     id: "map.cottage",
-    floors: [
-        (floor: 0, width: 32, height: 24, blocked: []),
-        (floor: 1, width: 32, height: 24, blocked: []),
+    places: [
+        // The cottage ground floor. The hall and kitchen fill the left, the
+        // sitting room the right, and the two are joined front and back.
+        (
+            id: "place.cottage_ground",
+            display_name: "The cottage",
+            place: 0,
+            rows: [
+                "################",
+                "#....##........#",
+                "#....##........#",
+                "#.......#......#",
+                "#....##.#......#",
+                "#....##.#......#",
+                "#.......#......#",
+                "#....##.#......#",
+                "#....##.#......#",
+                "#....##........#",
+                "#....##........#",
+                "################",
+            ],
+        ),
+        // Upstairs. The bedroom runs across the front, with the landing and
+        // the box room behind it. The stair lands where the ground floor's
+        // rises.
+        (
+            id: "place.cottage_upstairs",
+            display_name: "Upstairs",
+            place: 1,
+            rows: [
+                "################",
+                "#.........#....#",
+                "#.........#....#",
+                "#.........#....#",
+                "#.........#....#",
+                "#..............#",
+                "#..............#",
+                "#....#####.....#",
+                "#....#...#.....#",
+                "#....#...#.....#",
+                "#....#...#.....#",
+                "################",
+            ],
+        ),
+        // The King's Head. One room, so everyone in it sees everything that
+        // happens in it.
+        (
+            id: "place.kings_head",
+            display_name: "The King's Head",
+            place: 2,
+            rows: [
+                "################",
+                "#..............#",
+                "#..............#",
+                "#..............#",
+                "#..............#",
+                "#..............#",
+                "#..............#",
+                "#..............#",
+                "#..............#",
+                "#..............#",
+                "#..............#",
+                "################",
+            ],
+        ),
+        // The lane between the cottage and the pub. Everything outdoors is one
+        // place for now; the wider village is later work.
+        (
+            id: "place.lane",
+            display_name: "The lane",
+            place: 3,
+            rows: [
+                "########################",
+                "#......................#",
+                "#......................#",
+                "#......................#",
+                "#......................#",
+                "########################",
+            ],
+        ),
     ],
     portals: [
+        // The stair. Both ends are ordinary walkable tiles, so a resident
+        // occupies the threshold while traversing it.
         (
             id: "portal.cottage_stairs",
-            from: (floor: 0, x: 5, y: 5),
-            to: (floor: 1, x: 5, y: 5),
+            kind: Stairs,
+            display_name: "The stairs",
+            from_label: "Go upstairs",
+            to_label: "Go downstairs",
+            from: (place: 0, x: 5, y: 5),
+            to: (place: 1, x: 5, y: 5),
+            traversal_ticks: 1,
+        ),
+        // The cottage front door, onto the lane. The neighbour calls here.
+        (
+            id: "portal.cottage_front_door",
+            kind: Door,
+            display_name: "The front door",
+            from_label: "Leave",
+            to_label: "Enter",
+            from: (place: 0, x: 12, y: 1),
+            to: (place: 3, x: 4, y: 4),
+            traversal_ticks: 1,
+        ),
+        // The door of the King's Head.
+        (
+            id: "portal.kings_head_door",
+            kind: Door,
+            display_name: "The door of the King's Head",
+            from_label: "Enter",
+            to_label: "Leave",
+            from: (place: 3, x: 18, y: 4),
+            to: (place: 2, x: 8, y: 1),
             traversal_ticks: 1,
         ),
     ],

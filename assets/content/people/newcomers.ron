@@ -3,6 +3,8 @@
         (
             id: "person.newcomer_a",
             display_name: "Rowan Bell",
+            // Takes things to heart and dwells on them.
+            traits: [ThinSkinned],
             needs: [
                 (
                     kind: Toilet,
@@ -19,6 +21,8 @@
         (
             id: "person.newcomer_b",
             display_name: "Mara Bell",
+            // Lets things go, which is mostly why the household works.
+            traits: [Forgiving],
             needs: [
                 (
                     kind: Toilet,
@@ -31,6 +35,25 @@
                 ),
             ],
             conducts: ["conduct.human"],
+        ),
+        // The neighbour who calls round. Not household, so she takes no orders
+        // — the household's only purchase on her is answering the door. Her
+        // talk affordance is the first interaction any person carries.
+        (
+            id: "person.neighbour",
+            display_name: "Sylvia Prentice",
+            household: false,
+            conducts: ["conduct.human"],
+            slots: [(id: "slot.attention")],
+            affordances: [
+                (
+                    id: "affordance.talk",
+                    display_name: "Have a word",
+                    slot: "slot.attention",
+                    capability: Hands,
+                    duration_ticks: 2,
+                ),
+            ],
         ),
     ],
 )

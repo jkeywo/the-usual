@@ -1,29 +1,99 @@
+// Placed fixtures. A resident stands on the tile of the fixture they use, so
+// every object here sits on a walkable tile rather than inside a wall.
+//
+// Everything below the toilet is deliberately inert: it is placed and drawn so
+// the cottage reads as a home, but it carries no affordances and no need
+// recovers from it yet. Making this furniture live belongs with the six scalar
+// needs in milestone 3.
 (
     objects: [
         (
             id: "object.cottage_toilet",
+            display_name: "The toilet",
             object_type: "object_type.toilet",
-            position: (floor: 0, x: 3, y: 1),
+            position: (place: 0, x: 3, y: 1),
             slots: [(id: "slot.use")],
             affordances: [
                 (
                     id: "affordance.use_toilet",
+                    display_name: "Use the toilet",
                     slot: "slot.use",
                     capability: Hands,
                     duration_ticks: 1,
                 ),
             ],
         ),
-        // The King's Head bar, across the open ground from the cottage. Its
-        // single service slot is the contested resource for pub visits.
+        // The kitchen, along the back of the left-hand room.
+        (
+            id: "object.cottage_kitchen_sink",
+            display_name: "The kitchen sink",
+            object_type: "object_type.sink",
+            position: (place: 0, x: 1, y: 10),
+            slots: [],
+            affordances: [],
+        ),
+        (
+            id: "object.cottage_stove",
+            display_name: "The stove",
+            object_type: "object_type.stove",
+            position: (place: 0, x: 2, y: 10),
+            slots: [],
+            affordances: [],
+        ),
+        (
+            id: "object.cottage_table",
+            display_name: "The kitchen table",
+            object_type: "object_type.table",
+            position: (place: 0, x: 3, y: 8),
+            slots: [],
+            affordances: [],
+        ),
+        // The sitting room, through on the right.
+        (
+            id: "object.cottage_sofa",
+            display_name: "The sofa",
+            object_type: "object_type.sofa",
+            position: (place: 0, x: 11, y: 8),
+            slots: [],
+            affordances: [],
+        ),
+        (
+            id: "object.cottage_hearth",
+            display_name: "The hearth",
+            object_type: "object_type.hearth",
+            position: (place: 0, x: 13, y: 9),
+            slots: [],
+            affordances: [],
+        ),
+        // Upstairs.
+        (
+            id: "object.cottage_bed",
+            display_name: "The bed",
+            object_type: "object_type.bed",
+            position: (place: 1, x: 3, y: 9),
+            slots: [],
+            affordances: [],
+        ),
+        (
+            id: "object.cottage_wardrobe",
+            display_name: "The wardrobe",
+            object_type: "object_type.wardrobe",
+            position: (place: 1, x: 8, y: 9),
+            slots: [],
+            affordances: [],
+        ),
+        // The King's Head bar. Its single service slot is the contested
+        // resource for pub visits.
         (
             id: "object.kings_head_bar",
+            display_name: "The bar",
             object_type: "object_type.bar",
-            position: (floor: 0, x: 26, y: 18),
+            position: (place: 2, x: 8, y: 8),
             slots: [(id: "slot.serve")],
             affordances: [
                 (
                     id: "affordance.order_drink",
+                    display_name: "Order a drink",
                     slot: "slot.serve",
                     capability: Hands,
                     duration_ticks: 2,
@@ -34,12 +104,14 @@
         // socially loaded: it is understood to be Mr Pargeter's.
         (
             id: "object.pargeter_seat",
+            display_name: "The corner seat",
             object_type: "object_type.seat",
-            position: (floor: 0, x: 22, y: 20),
+            position: (place: 2, x: 1, y: 10),
             slots: [(id: "slot.seat")],
             affordances: [
                 (
                     id: "affordance.take_seat",
+                    display_name: "Take the seat",
                     slot: "slot.seat",
                     capability: Hands,
                     duration_ticks: 3,

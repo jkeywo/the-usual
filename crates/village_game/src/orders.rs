@@ -53,50 +53,78 @@ pub(crate) enum CancellationOutcome {
     Paused,
 }
 
-/// The Cottage fixture contains one authored toilet. This control is
-/// agent-first: it never turns the object into a client-side click target.
-pub(crate) fn submit_selected_toilet_order(
-    mut commands: Commands,
-    asset_server: Res<AssetServer>,
-    mut buttons: Query<&Interaction, (With<UseToiletButton>, Changed<Interaction>)>,
-    selected: Res<SelectedResident>,
-    mut driver: ResMut<SimulationDriver>,
-    mut order: ResMut<OrderState>,
-    mut audio_variation: ResMut<UiAudioVariation>,
-) {
-    if !buttons
-        .iter_mut()
-        .any(|interaction| *interaction == Interaction::Pressed)
+/// What choosing a menu entry asks the household to do.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) enum ContextCommand {
+    Use {
+        object: DefinitionId,
+        affordance: DefinitionId,
+    },
+    /// Cross a threshold by walking to its far side. Navigation routes through
+    /// portals already, so this is an ordinary move order.
+    Cross { destination: TilePosition },
+}
+
+/// One entry of the right-click interaction menu.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct ContextAction {
+    pub(crate) label: String,
+    pub(crate) command: ContextCommand,
+}
+
+/// The open interaction menu, if any. Presentation state only: choosing an
+/// entry submits an ordinary typed command like any other control.
+#[derive(Default, Resource)]
+pub(crate) struct ContextMenu {
+    pub(crate) title: String,
+    pub(crate) actions: Vec<ContextAction>,
+    /// Where to draw the menu, in window pixels from the top left.
+    pub(crate) screen: Vec2,
+    pub(crate) open: bool,
+}
+
+/// Everything the player can do to whatever is on a tile — a fixture, a
+/// person, or a threshold. Only authored affordances and authored crossings
+/// appear, so the menu never offers an interaction the simulation would
+/// reject.
+pub(crate) fn context_actions_at(
+    snapshot: &CottageSnapshot,
+    tile: TilePosition,
+) -> Option<(String, Vec<ContextAction>)> {
+    if let Some(object) = snapshot
+        .objects
+        .iter()
+        .find(|object| object.position == tile && !object.affordances.is_empty())
     {
-        return;
-    }
-    let Some(resident) = selected.0 else {
-        order.receipt = Some("Select a newcomer before ordering.".to_owned());
-        return;
-    };
-    if order.pending.is_some() {
-        order.receipt = Some("An order is already pending; wait for its receipt.".to_owned());
-        return;
+        let actions = object
+            .affordances
+            .iter()
+            .map(|affordance| ContextAction {
+                label: affordance.display_name.clone(),
+                command: ContextCommand::Use {
+                    object: object.id.clone(),
+                    affordance: affordance.id.clone(),
+                },
+            })
+            .collect();
+        return Some((object.display_name.clone(), actions));
     }
 
-    let task = PlayerTaskId(order.next_task_id);
-    order.next_task_id += 1;
-    driver
-        .simulation
-        .submit_player_command(PlayerCommand::QueueUseToilet {
-            task,
-            resident,
-            object: DefinitionId::new("object.cottage_toilet"),
-            affordance: DefinitionId::new("affordance.use_toilet"),
-            priority: 100,
-        });
-    order.pending = Some(PendingOrder {
-        task,
-        action: PendingAction::Order,
-        receipt_start: driver.simulation.event_ledger().len(),
-    });
-    order.receipt = None;
-    play_ui_click(&mut commands, &asset_server, &mut audio_variation);
+    // A threshold is a target in its own right: the stairs offer to take you
+    // up or down, a door to take you in or out, according to which end of it
+    // you asked from.
+    let portal = snapshot
+        .portals
+        .iter()
+        .find(|portal| portal.crossing_from(tile).is_some())?;
+    let (label, destination) = portal.crossing_from(tile)?;
+    Some((
+        portal.display_name.clone(),
+        vec![ContextAction {
+            label: label.to_owned(),
+            command: ContextCommand::Cross { destination },
+        }],
+    ))
 }
 
 /// Cancels only work that the immutable snapshot identifies as queued or
@@ -143,8 +171,11 @@ pub(crate) fn cancellable_tasks(
 ) -> Vec<CancelBinding> {
     selected
         .and_then(|id| snapshot.residents.iter().find(|resident| resident.id == id))
-        .map(|resident| {
-            resident
+        // Only the household has orders to cancel, and only the household
+        // projects a private block to read them from.
+        .and_then(|resident| resident.private.as_ref())
+        .map(|private| {
+            private
                 .player_tasks
                 .iter()
                 .map(|task| CancelBinding {
@@ -327,6 +358,7 @@ pub(crate) fn select_resident_from_sprite(
     windows: Query<&Window>,
     camera: Query<(&Camera, &GlobalTransform), With<Camera2d>>,
     residents: Query<(&ResidentVisual, &GlobalTransform, &Visibility)>,
+    driver: Res<SimulationDriver>,
     mut selected: ResMut<SelectedResident>,
 ) {
     if !mouse.just_pressed(MouseButton::Left) {
@@ -344,31 +376,40 @@ pub(crate) fn select_resident_from_sprite(
     let Ok(world) = camera.viewport_to_world_2d(camera_transform, cursor) else {
         return;
     };
-    if let Some(id) = nearest_resident(world, &residents) {
+    // Only the household is inspectable and orderable, so only the household
+    // is selectable.
+    if let Some(id) = nearest_resident(world, &residents)
+        && driver
+            .current
+            .residents
+            .iter()
+            .any(|resident| resident.id == id && resident.household)
+    {
         selected.0 = Some(id);
     }
 }
 
-/// Right click-to-move fires on button release and is cancelled if the press
-/// became a drag (a pan). Reading `panned` rather than comparing to the last
-/// drag frame is what keeps panning from also issuing a move.
+/// Right click opens the interaction menu for whatever is under the cursor,
+/// and falls back to a move order on bare ground. It fires on release and is
+/// cancelled if the press became a drag (a pan). Reading `panned` rather than
+/// comparing to the last drag frame is what keeps panning from also issuing a
+/// move.
 #[allow(clippy::too_many_arguments)] // Input, camera, simulation, and UI state stay separate resources.
 pub(crate) fn queue_selected_go_to(
     mouse: Res<ButtonInput<MouseButton>>,
     windows: Query<&Window>,
     camera: Query<(&Camera, &GlobalTransform), With<CottageCameraEntity>>,
+    residents: Query<(&ResidentVisual, &GlobalTransform, &Visibility)>,
     drag: Res<PanDrag>,
     controls: Res<CottageCamera>,
     selected: Res<SelectedResident>,
+    mut menu: ResMut<ContextMenu>,
     mut driver: ResMut<SimulationDriver>,
     mut order: ResMut<OrderState>,
 ) {
-    if !mouse.just_released(MouseButton::Right) || drag.panned || order.pending.is_some() {
+    if !mouse.just_released(MouseButton::Right) || drag.panned {
         return;
     }
-    let Some(resident) = selected.0 else {
-        return;
-    };
     let Ok(window) = windows.single() else {
         return;
     };
@@ -381,19 +422,118 @@ pub(crate) fn queue_selected_go_to(
     let Ok(world) = camera.viewport_to_world_2d(camera_transform, cursor) else {
         return;
     };
-    submit_go_to(
-        &mut driver,
-        &mut order,
-        resident,
-        ground_tile(world, controls.focused_floor),
-    );
+    // A person is a target wherever they happen to be standing, so resolve the
+    // tile through them rather than through the cursor's ground position.
+    let tile = nearest_resident(world, &residents)
+        .and_then(|id| driver.current.residents.iter().find(|r| r.id == id))
+        .map_or_else(
+            || ground_tile(world, controls.focused_place),
+            |person| person.position,
+        );
+
+    if let Some((title, actions)) = context_actions_at(&driver.current, tile) {
+        menu.title = title;
+        menu.actions = actions;
+        menu.screen = cursor;
+        menu.open = true;
+        return;
+    }
+
+    menu.open = false;
+    if order.pending.is_some() {
+        return;
+    }
+    let Some(resident) = selected.0 else {
+        return;
+    };
+    submit_go_to(&mut driver, &mut order, resident, tile);
 }
 
-/// Projects a world position onto a tile of the focused floor.
-pub(crate) fn ground_tile(world: Vec2, focused_floor: u8) -> TilePosition {
-    let local = world - floor_offset(focused_floor);
+/// Submits the chosen interaction as an ordinary deferred player command.
+#[allow(clippy::too_many_arguments)] // Input, audio, simulation, and UI state stay separate resources.
+pub(crate) fn activate_context_menu_action(
+    mut commands: Commands,
+    asset_server: Res<AssetServer>,
+    slots: Query<(&Interaction, &ContextMenuSlot), Changed<Interaction>>,
+    selected: Res<SelectedResident>,
+    mut menu: ResMut<ContextMenu>,
+    mut driver: ResMut<SimulationDriver>,
+    mut order: ResMut<OrderState>,
+    mut audio_variation: ResMut<UiAudioVariation>,
+) {
+    let Some(chosen) = slots.iter().find_map(|(interaction, slot)| {
+        (*interaction == Interaction::Pressed)
+            .then(|| menu.actions.get(slot.index).cloned())
+            .flatten()
+    }) else {
+        return;
+    };
+    menu.open = false;
+    let Some(resident) = selected.0 else {
+        order.receipt = Some("Select a newcomer before ordering.".to_owned());
+        return;
+    };
+    if order.pending.is_some() {
+        order.receipt = Some("An order is already pending; wait for its receipt.".to_owned());
+        return;
+    }
+
+    match chosen.command {
+        ContextCommand::Use { object, affordance } => {
+            let task = PlayerTaskId(order.next_task_id);
+            order.next_task_id += 1;
+            driver
+                .simulation
+                .submit_player_command(PlayerCommand::QueueUseObject {
+                    task,
+                    resident,
+                    object,
+                    affordance,
+                    priority: 100,
+                });
+            order.pending = Some(PendingOrder {
+                task,
+                action: PendingAction::Order,
+                receipt_start: driver.simulation.event_ledger().len(),
+            });
+            order.receipt = None;
+        }
+        ContextCommand::Cross { destination } => {
+            submit_go_to(&mut driver, &mut order, resident, destination);
+        }
+    }
+    play_ui_click(&mut commands, &asset_server, &mut audio_variation);
+}
+
+/// Dismisses the menu on a left click elsewhere or on Escape.
+pub(crate) fn dismiss_context_menu(
+    mouse: Res<ButtonInput<MouseButton>>,
+    keys: Res<ButtonInput<KeyCode>>,
+    slots: Query<&Interaction, With<ContextMenuSlot>>,
+    mut menu: ResMut<ContextMenu>,
+) {
+    if !menu.open {
+        return;
+    }
+    if keys.just_pressed(KeyCode::Escape) {
+        menu.open = false;
+        return;
+    }
+    // A left click on the menu itself is a choice, not a dismissal.
+    if mouse.just_pressed(MouseButton::Left)
+        && slots
+            .iter()
+            .all(|interaction| *interaction == Interaction::None)
+    {
+        menu.open = false;
+    }
+}
+
+/// Projects a world position onto a tile of the focused place.
+pub(crate) fn ground_tile(world: Vec2, focused_place: u8) -> TilePosition {
+    let local = world - place_offset(focused_place);
     TilePosition {
-        floor: focused_floor,
+        place: focused_place,
         x: (local.x / TILE_PIXELS).floor() as i32,
         y: (local.y / TILE_PIXELS).floor() as i32,
     }
@@ -482,7 +622,7 @@ pub(crate) fn touch_select_and_move(
                     &mut driver,
                     &mut order,
                     resident,
-                    ground_tile(world, controls.focused_floor),
+                    ground_tile(world, controls.focused_place),
                 );
             }
             continue;
@@ -499,8 +639,8 @@ pub(crate) fn update_selected_resident_marker(
     selected: Res<SelectedResident>,
     controls: Res<CottageCamera>,
     mut visuals: ParamSet<(
-        Query<(&ResidentVisual, &GlobalTransform, &FloorVisual), Without<SelectedResidentMarker>>,
-        Query<(&mut Transform, &mut Visibility, &mut FloorVisual), With<SelectedResidentMarker>>,
+        Query<(&ResidentVisual, &GlobalTransform, &PlaceVisual), Without<SelectedResidentMarker>>,
+        Query<(&mut Transform, &mut Visibility, &mut PlaceVisual), With<SelectedResidentMarker>>,
     )>,
 ) {
     let Some(id) = selected.0 else {
@@ -513,7 +653,7 @@ pub(crate) fn update_selected_resident_marker(
         .p0()
         .iter()
         .find(|(resident, _, _)| resident.id == id)
-        .map(|(resident, transform, floor)| (resident.id, transform.compute_transform(), floor.0))
+        .map(|(resident, transform, place)| (resident.id, transform.compute_transform(), place.0))
     else {
         if let Ok((_, mut visibility, _)) = visuals.p1().single_mut() {
             *visibility = Visibility::Hidden;
@@ -521,22 +661,22 @@ pub(crate) fn update_selected_resident_marker(
         return;
     };
     let mut markers = visuals.p1();
-    let Ok((mut transform, mut visibility, mut floor)) = markers.single_mut() else {
+    let Ok((mut transform, mut visibility, mut place)) = markers.single_mut() else {
         return;
     };
     transform.translation = resident_transform.translation;
     transform.translation.z = 3.0;
     // The transform is deliberately interpolated between snapshots, and can
     // therefore still be drawn on the old storey while a resident has already
-    // crossed a stair portal. The resident visual floor is updated from the
+    // crossed a stair portal. The resident visual place is updated from the
     // authoritative snapshot before this system runs, so use it rather than
-    // inferring a floor from rendered coordinates.
-    floor.0 = resident_floor;
+    // inferring a place from rendered coordinates.
+    place.0 = resident_floor;
     // The marker is a separate visual from the resident layers, so it does
     // not inherit `apply_floor_focus`. Keep it on the same visible storey as
-    // its resident; selecting someone on an unfocused floor must not reveal
+    // its resident; selecting someone on an unfocused place must not reveal
     // a stray highlight through the house.
-    *visibility = if floor.0 == controls.focused_floor {
+    *visibility = if place.0 == controls.focused_place {
         Visibility::Visible
     } else {
         Visibility::Hidden

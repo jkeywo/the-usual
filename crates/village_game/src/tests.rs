@@ -1,17 +1,19 @@
 use std::collections::BTreeMap;
 
 use village_sim::{
-    ClientIntention, ClientPerception, ClientPlayerTaskSnapshot, ClientPlayerTaskState,
-    ClientResidentSnapshot, DefinitionId, PlayerCommand, PlayerCommandRejection, PlayerTaskId,
-    ScenarioContent, SimId, Simulation, TilePosition, TimeOfDay, WorldEvent, WorldEventKind,
+    ClientIntention, ClientMemorySnapshot, ClientPerception, ClientPlayerTaskSnapshot,
+    ClientPlayerTaskState, ClientResidentSnapshot, DefinitionId, HouseholdPrivateSnapshot,
+    PlayerCommand, PlayerCommandRejection, PlayerTaskId, RelationshipDimension, ScenarioContent,
+    SimId, Simulation, TilePosition, TimeOfDay, WorldEvent, WorldEventKind,
 };
 
 use super::{
-    CancelBinding, CancellationOutcome, CottageCamera, FloorVisual, OrderState, PendingAction,
-    PendingOrder, ResidentVisual, SelectedResident, SelectedResidentMarker, SemanticEventFeed,
-    UiAudioVariation, apply_floor_focus, bounded_zoom, cancellable_tasks, consume_order_receipt,
-    consume_semantic_events, content_root, deferred_receipt, floor_offset, followed_floor,
-    format_clock, furniture_atlas_index, next_ui_pitch, resident_status_text, rotate_hue,
+    CancelBinding, CancellationOutcome, ContextCommand, CottageCamera, OrderState, PendingAction,
+    PendingOrder, PlaceVisual, ResidentVisual, SelectedResident, SelectedResidentMarker,
+    SemanticEventFeed, UiAudioVariation, apply_floor_focus, bounded_zoom, cancellable_tasks,
+    clamped_camera_centre, consume_order_receipt, consume_semantic_events, content_root,
+    context_actions_at, deferred_receipt, followed_place, format_clock, furniture_atlas_index,
+    next_ui_pitch, place_offset, remembered_text, resident_status_text, rotate_hue,
     selected_status_text, tile_to_world, update_selected_resident_marker,
 };
 use bevy::prelude::{App, GlobalTransform, Transform, Update, Visibility};
@@ -26,6 +28,236 @@ fn furniture_index_distinguishes_the_bar_from_the_toilet() {
         furniture_atlas_index(&DefinitionId::new("object_type.toilet")),
         144
     );
+}
+
+#[test]
+fn no_authored_fixture_is_drawn_as_the_toilet() {
+    // Every fixture in the Cottage content must name its own atlas cell. Mr
+    // Pargeter's corner seat fell through to the toilet's cell before, so the
+    // socially loaded seat was drawn as a second lavatory.
+    let content = ScenarioContent::load_cottage_arrival(content_root()).expect("fixture loads");
+    for object in &content.objects.objects {
+        if object.object_type == DefinitionId::new("object_type.toilet") {
+            continue;
+        }
+        assert_ne!(
+            furniture_atlas_index(&object.object_type),
+            furniture_atlas_index(&DefinitionId::new("object_type.toilet")),
+            "{:?} is drawn as the toilet",
+            object.object_type
+        );
+    }
+}
+
+#[test]
+fn clicking_a_pub_fixture_targets_its_authored_affordance() {
+    let content = ScenarioContent::load_cottage_arrival(content_root()).expect("fixture loads");
+    let snapshot = Simulation::from_content(content)
+        .expect("fixture resolves")
+        .cottage_snapshot();
+    let bar = snapshot
+        .objects
+        .iter()
+        .find(|object| object.id == DefinitionId::new("object.kings_head_bar"))
+        .expect("the bar is placed");
+
+    let (title, actions) =
+        context_actions_at(&snapshot, bar.position).expect("the bar is a target");
+    assert_eq!(title, "The bar");
+    assert_eq!(actions.len(), 1);
+    assert_eq!(actions[0].label, "Order a drink");
+    assert_eq!(
+        actions[0].command,
+        ContextCommand::Use {
+            object: DefinitionId::new("object.kings_head_bar"),
+            affordance: DefinitionId::new("affordance.order_drink"),
+        }
+    );
+}
+
+#[test]
+fn the_neighbour_is_a_talk_target_rather_than_a_piece_of_furniture() {
+    let content = ScenarioContent::load_cottage_arrival(content_root()).expect("fixture loads");
+    let snapshot = Simulation::from_content(content)
+        .expect("fixture resolves")
+        .cottage_snapshot();
+    let neighbour = snapshot
+        .residents
+        .iter()
+        .find(|resident| !resident.household)
+        .expect("the neighbour is spawned as a resident");
+
+    // She is registered as an interaction target on her own tile, so clicking
+    // her orders a conversation on the same terms as clicking the bar orders
+    // a drink.
+    let (title, actions) =
+        context_actions_at(&snapshot, neighbour.position).expect("the neighbour is a target");
+    assert_eq!(title, "Sylvia Prentice");
+    assert_eq!(actions[0].label, "Have a word");
+    assert!(matches!(
+        &actions[0].command,
+        ContextCommand::Use { object, .. } if *object == DefinitionId::new("person.neighbour")
+    ));
+}
+
+#[test]
+fn a_threshold_offers_the_crossing_named_for_the_end_you_asked_from() {
+    let content = ScenarioContent::load_cottage_arrival(content_root()).expect("fixture loads");
+    let snapshot = Simulation::from_content(content)
+        .expect("fixture resolves")
+        .cottage_snapshot();
+    let stairs = snapshot
+        .portals
+        .iter()
+        .find(|portal| portal.id == DefinitionId::new("portal.cottage_stairs"))
+        .expect("the stairs are authored");
+
+    // The same stair reads as up from below and down from above. A place index
+    // carries no ordering, so this can only come from the authored labels.
+    let (title, up) = context_actions_at(&snapshot, stairs.from).expect("the stairs are a target");
+    assert_eq!(title, "The stairs");
+    assert_eq!(up[0].label, "Go upstairs");
+    assert_eq!(
+        up[0].command,
+        ContextCommand::Cross {
+            destination: stairs.to
+        }
+    );
+
+    let (_, down) = context_actions_at(&snapshot, stairs.to).expect("the stairs are a target");
+    assert_eq!(down[0].label, "Go downstairs");
+    assert_eq!(
+        down[0].command,
+        ContextCommand::Cross {
+            destination: stairs.from
+        }
+    );
+}
+
+#[test]
+fn a_door_offers_leaving_from_inside_and_entering_from_outside() {
+    let content = ScenarioContent::load_cottage_arrival(content_root()).expect("fixture loads");
+    let snapshot = Simulation::from_content(content)
+        .expect("fixture resolves")
+        .cottage_snapshot();
+    let door = snapshot
+        .portals
+        .iter()
+        .find(|portal| portal.id == DefinitionId::new("portal.cottage_front_door"))
+        .expect("the front door is authored");
+
+    let (title, out) = context_actions_at(&snapshot, door.from).expect("the door is a target");
+    assert_eq!(title, "The front door");
+    assert_eq!(out[0].label, "Leave");
+
+    let (_, inside) = context_actions_at(&snapshot, door.to).expect("the door is a target");
+    assert_eq!(inside[0].label, "Enter");
+}
+
+#[test]
+fn decorative_furniture_is_not_a_click_target() {
+    let content = ScenarioContent::load_cottage_arrival(content_root()).expect("fixture loads");
+    let snapshot = Simulation::from_content(content)
+        .expect("fixture resolves")
+        .cottage_snapshot();
+    let sofa = snapshot
+        .objects
+        .iter()
+        .find(|object| object.id == DefinitionId::new("object.cottage_sofa"))
+        .expect("the sofa is placed");
+
+    // The sofa is placed and drawn but carries no affordances yet, so clicking
+    // it must not produce an order the simulation would only reject.
+    assert_eq!(context_actions_at(&snapshot, sofa.position), None);
+}
+
+#[test]
+fn the_camera_always_keeps_a_tile_of_the_place_on_screen() {
+    // A place larger than the viewport: panning far away is pulled back so at
+    // least one tile's worth of it stays visible on each axis.
+    let rect = (
+        bevy::prelude::Vec2::new(0.0, 0.0),
+        bevy::prelude::Vec2::new(2_000.0, 2_000.0),
+    );
+    let half = bevy::prelude::Vec2::new(320.0, 240.0);
+
+    let far_away = clamped_camera_centre(bevy::prelude::Vec2::new(99_000.0, 99_000.0), half, rect);
+    assert_eq!(far_away.x, 2_000.0 - 32.0 + 320.0);
+    assert_eq!(far_away.y, 2_000.0 - 32.0 + 240.0);
+
+    let far_back =
+        clamped_camera_centre(bevy::prelude::Vec2::new(-99_000.0, -99_000.0), half, rect);
+    assert_eq!(far_back.x, 32.0 - 320.0);
+    assert_eq!(far_back.y, 32.0 - 240.0);
+
+    // Somewhere inside the bounds is left exactly where the player put it.
+    let inside = bevy::prelude::Vec2::new(1_000.0, 900.0);
+    assert_eq!(clamped_camera_centre(inside, half, rect), inside);
+}
+
+#[test]
+fn a_place_smaller_than_the_viewport_is_centred_rather_than_clamped() {
+    // The cottage is 16x12 tiles, far smaller than a desktop window, so its
+    // bounds cross and the only sensible answer is its middle.
+    let rect = (
+        bevy::prelude::Vec2::new(0.0, 0.0),
+        bevy::prelude::Vec2::new(512.0, 384.0),
+    );
+    let half = bevy::prelude::Vec2::new(640.0, 400.0);
+
+    let centred = clamped_camera_centre(bevy::prelude::Vec2::new(9_000.0, -9_000.0), half, rect);
+    assert_eq!(centred, bevy::prelude::Vec2::new(256.0, 192.0));
+}
+
+#[test]
+fn the_status_card_shows_what_a_newcomer_still_carries() {
+    let memories = [ClientMemorySnapshot {
+        perception: ClientPerception::WitnessedPargeterSeat,
+        about: "Rowan Bell".to_owned(),
+        salience: 64,
+        standing: vec![
+            (RelationshipDimension::Respect, -6),
+            (RelationshipDimension::Familiarity, 5),
+        ],
+    }];
+
+    // Salience is shown, because the whole point of it is that it fades. A
+    // memory near lapsing should not read like a permanent mark.
+    assert_eq!(
+        remembered_text(&memories),
+        "\nRemembers:\n- tutting at the corner seat (64) — Rowan Bell: respect -6, familiarity +5"
+    );
+}
+
+#[test]
+fn the_card_for_an_outsider_reports_only_what_the_player_could_know() {
+    let stranger = ClientResidentSnapshot {
+        id: SimId(3),
+        definition_id: DefinitionId::new("person.neighbour"),
+        display_name: "Sylvia Prentice".to_owned(),
+        position: TilePosition {
+            place: 0,
+            x: 11,
+            y: 1,
+        },
+        household: false,
+        private: None,
+    };
+
+    // No blanked-out needs, no empty task list — there is simply nothing of
+    // her inner life to render, which is the whole point of the boundary.
+    let text = resident_status_text(&stranger);
+    assert_eq!(
+        text,
+        "Sylvia Prentice\nSomeone from the village.\nYou know them by sight, no more."
+    );
+    assert!(!text.contains("Toilet need"));
+    assert!(!text.contains("Remembers"));
+}
+
+#[test]
+fn a_newcomer_carrying_nothing_shows_no_memory_section() {
+    assert_eq!(remembered_text(&[]), "");
 }
 
 #[test]
@@ -49,7 +281,8 @@ fn semantic_feed_narrates_the_pargeter_seat_moment() {
             minute: 0,
         },
         household_knows_pargeter_custom: true,
-        floors: Vec::new(),
+        places: Vec::new(),
+        portals: Vec::new(),
         objects: Vec::new(),
         residents: vec![
             ClientResidentSnapshot {
@@ -57,30 +290,40 @@ fn semantic_feed_narrates_the_pargeter_seat_moment() {
                 definition_id: DefinitionId::new("person.newcomer_a"),
                 display_name: "Rowan Bell".to_owned(),
                 position: TilePosition {
-                    floor: 0,
+                    place: 0,
                     x: 22,
                     y: 20,
                 },
-                toilet_need: Some(0),
-                autonomous_intention: None,
-                player_tasks: Vec::new(),
-                recent_perception: Some(ClientPerception::TookPargeterSeat),
-                attending_quiz: false,
+                household: true,
+                private: Some(HouseholdPrivateSnapshot {
+                    toilet_need: Some(0),
+                    autonomous_intention: None,
+                    player_tasks: Vec::new(),
+                    recent_perception: Some(ClientPerception::TookPargeterSeat),
+                    attending_quiz: false,
+                    memories: Vec::new(),
+                    labels: Vec::new(),
+                }),
             },
             ClientResidentSnapshot {
                 id: SimId(2),
                 definition_id: DefinitionId::new("person.newcomer_b"),
                 display_name: "Mara Bell".to_owned(),
                 position: TilePosition {
-                    floor: 0,
+                    place: 0,
                     x: 25,
                     y: 18,
                 },
-                toilet_need: None,
-                autonomous_intention: None,
-                player_tasks: Vec::new(),
-                recent_perception: Some(ClientPerception::WitnessedPargeterSeat),
-                attending_quiz: false,
+                household: true,
+                private: Some(HouseholdPrivateSnapshot {
+                    toilet_need: None,
+                    autonomous_intention: None,
+                    player_tasks: Vec::new(),
+                    recent_perception: Some(ClientPerception::WitnessedPargeterSeat),
+                    attending_quiz: false,
+                    memories: Vec::new(),
+                    labels: Vec::new(),
+                }),
             },
         ],
     };
@@ -113,22 +356,28 @@ fn semantic_feed_announces_quiz_arrival() {
             minute: 20,
         },
         household_knows_pargeter_custom: false,
-        floors: Vec::new(),
+        places: Vec::new(),
+        portals: Vec::new(),
         objects: Vec::new(),
         residents: vec![ClientResidentSnapshot {
             id: SimId(2),
             definition_id: DefinitionId::new("person.newcomer_b"),
             display_name: "Mara Bell".to_owned(),
             position: TilePosition {
-                floor: 0,
+                place: 0,
                 x: 25,
                 y: 18,
             },
-            toilet_need: None,
-            autonomous_intention: None,
-            player_tasks: Vec::new(),
-            recent_perception: None,
-            attending_quiz: false,
+            household: true,
+            private: Some(HouseholdPrivateSnapshot {
+                toilet_need: None,
+                autonomous_intention: None,
+                player_tasks: Vec::new(),
+                recent_perception: None,
+                attending_quiz: false,
+                memories: Vec::new(),
+                labels: Vec::new(),
+            }),
         }],
     };
     let events = [WorldEvent {
@@ -155,7 +404,8 @@ fn semantic_feed_announces_a_neighbour_invitation() {
             minute: 30,
         },
         household_knows_pargeter_custom: false,
-        floors: Vec::new(),
+        places: Vec::new(),
+        portals: Vec::new(),
         objects: Vec::new(),
         residents: Vec::new(),
     };
@@ -176,7 +426,7 @@ fn semantic_feed_announces_a_neighbour_invitation() {
 
     assert_eq!(
         feed.entries,
-        ["A neighbour invited the household to the 19:00 quiz."]
+        ["The neighbour on the doorstep invites the household to the 19:00 quiz."]
     );
 }
 
@@ -203,28 +453,33 @@ fn resident_card_uses_only_projected_authoritative_status() {
         definition_id: DefinitionId::new("person.newcomer_a"),
         display_name: "Rowan Bell".to_owned(),
         position: TilePosition {
-            floor: 0,
+            place: 0,
             x: 2,
             y: 3,
         },
-        toilet_need: Some(50),
-        autonomous_intention: Some(ClientIntention::Toilet),
-        player_tasks: vec![
-            ClientPlayerTaskSnapshot {
-                id: PlayerTaskId(7),
-                state: ClientPlayerTaskState::Active,
-            },
-            ClientPlayerTaskSnapshot {
-                id: PlayerTaskId(8),
-                state: ClientPlayerTaskState::Queued,
-            },
-            ClientPlayerTaskSnapshot {
-                id: PlayerTaskId(9),
-                state: ClientPlayerTaskState::Paused,
-            },
-        ],
-        recent_perception: None,
-        attending_quiz: false,
+        household: true,
+        private: Some(HouseholdPrivateSnapshot {
+            toilet_need: Some(50),
+            autonomous_intention: Some(ClientIntention::Toilet),
+            player_tasks: vec![
+                ClientPlayerTaskSnapshot {
+                    id: PlayerTaskId(7),
+                    state: ClientPlayerTaskState::Active,
+                },
+                ClientPlayerTaskSnapshot {
+                    id: PlayerTaskId(8),
+                    state: ClientPlayerTaskState::Queued,
+                },
+                ClientPlayerTaskSnapshot {
+                    id: PlayerTaskId(9),
+                    state: ClientPlayerTaskState::Paused,
+                },
+            ],
+            recent_perception: None,
+            attending_quiz: false,
+            memories: Vec::new(),
+            labels: Vec::new(),
+        }),
     };
 
     assert_eq!(
@@ -239,7 +494,8 @@ fn resident_card_has_a_clear_no_selection_state() {
         tick: 0,
         time_of_day: village_sim::TimeOfDay { hour: 0, minute: 0 },
         household_knows_pargeter_custom: false,
-        floors: Vec::new(),
+        places: Vec::new(),
+        portals: Vec::new(),
         objects: Vec::new(),
         residents: Vec::new(),
     };
@@ -259,8 +515,8 @@ fn camera_zoom_is_bounded_to_integral_pixel_scales() {
 
 #[test]
 fn follow_uses_authoritative_destination_floor() {
-    assert_eq!(followed_floor(0), 0);
-    assert_eq!(followed_floor(1), 1);
+    assert_eq!(followed_place(0), 0);
+    assert_eq!(followed_place(1), 1);
 }
 
 #[test]
@@ -268,22 +524,22 @@ fn focused_floor_visibility_updates_when_authoritative_floor_changes() {
     let mut app = App::new();
     app.insert_resource(CottageCamera {
         follow_selected: false,
-        focused_floor: 1,
+        focused_place: 1,
         zoom: 2,
     });
     app.add_systems(Update, apply_floor_focus);
     let resident = app
         .world_mut()
-        .spawn((FloorVisual(0), Visibility::Visible))
+        .spawn((PlaceVisual(0), Visibility::Visible))
         .id();
 
-    // Establish the initial state, then change only the visual floor as
+    // Establish the initial state, then change only the visual place as
     // `update_resident_floor_layers` does after a simulation snapshot.
     app.update();
     app.world_mut().clear_trackers();
     app.world_mut()
         .entity_mut(resident)
-        .get_mut::<FloorVisual>()
+        .get_mut::<PlaceVisual>()
         .unwrap()
         .0 = 1;
     app.update();
@@ -299,15 +555,15 @@ fn selected_marker_stays_hidden_when_its_floor_is_not_focused() {
     let mut app = App::new();
     app.insert_resource(CottageCamera {
         follow_selected: false,
-        focused_floor: 0,
+        focused_place: 0,
         zoom: 2,
     });
     app.insert_resource(SelectedResident(Some(SimId(1))));
     app.add_systems(Update, update_selected_resident_marker);
     app.world_mut().spawn((
         ResidentVisual { id: SimId(1) },
-        GlobalTransform::from(Transform::from_xyz(16.0, floor_offset(1).y + 16.0, 1.0)),
-        FloorVisual(1),
+        GlobalTransform::from(Transform::from_xyz(16.0, place_offset(1).y + 16.0, 1.0)),
+        PlaceVisual(1),
     ));
     let marker = app
         .world_mut()
@@ -315,7 +571,7 @@ fn selected_marker_stays_hidden_when_its_floor_is_not_focused() {
             Transform::default(),
             Visibility::Hidden,
             SelectedResidentMarker,
-            FloorVisual(0),
+            PlaceVisual(0),
         ))
         .id();
 
@@ -334,17 +590,17 @@ fn selected_marker_uses_authoritative_floor_during_stair_transition() {
     // snapshot reports the resident through the stair portal.
     app.insert_resource(CottageCamera {
         follow_selected: true,
-        focused_floor: 1,
+        focused_place: 1,
         zoom: 2,
     });
     app.insert_resource(SelectedResident(Some(SimId(1))));
     app.add_systems(Update, update_selected_resident_marker);
-    // Interpolation is still visibly on the ground floor, but the
-    // authoritative floor layer has already moved to the upper storey.
+    // Interpolation is still visibly on the ground place, but the
+    // authoritative place layer has already moved to the upper storey.
     app.world_mut().spawn((
         ResidentVisual { id: SimId(1) },
         GlobalTransform::from(Transform::from_xyz(16.0, 16.0, 1.0)),
-        FloorVisual(1),
+        PlaceVisual(1),
     ));
     let marker = app
         .world_mut()
@@ -352,14 +608,14 @@ fn selected_marker_uses_authoritative_floor_during_stair_transition() {
             Transform::default(),
             Visibility::Hidden,
             SelectedResidentMarker,
-            FloorVisual(0),
+            PlaceVisual(0),
         ))
         .id();
 
     app.update();
 
     assert_eq!(
-        app.world().entity(marker).get::<FloorVisual>().unwrap().0,
+        app.world().entity(marker).get::<PlaceVisual>().unwrap().0,
         1
     );
     assert_eq!(
@@ -367,15 +623,15 @@ fn selected_marker_uses_authoritative_floor_during_stair_transition() {
         Visibility::Visible
     );
 
-    // Manually returning focus to the ground floor must hide the same
+    // Manually returning focus to the ground place must hide the same
     // upper-storey marker, rather than leaving a stale visual behind.
     app.world_mut()
         .resource_mut::<CottageCamera>()
-        .focused_floor = 0;
+        .focused_place = 0;
     app.update();
 
     assert_eq!(
-        app.world().entity(marker).get::<FloorVisual>().unwrap().0,
+        app.world().entity(marker).get::<PlaceVisual>().unwrap().0,
         1
     );
     assert_eq!(
@@ -471,7 +727,8 @@ fn semantic_event_feed_consumes_wait_and_active_cancellation_once() {
             minute: 15,
         },
         household_knows_pargeter_custom: false,
-        floors: Vec::new(),
+        places: Vec::new(),
+        portals: Vec::new(),
         objects: Vec::new(),
         residents: Vec::new(),
     };
@@ -520,7 +777,8 @@ fn semantic_event_feed_labels_a_queued_cancellation_as_removed_from_queue() {
             minute: 15,
         },
         household_knows_pargeter_custom: false,
-        floors: Vec::new(),
+        places: Vec::new(),
+        portals: Vec::new(),
         objects: Vec::new(),
         residents: Vec::new(),
     };
@@ -551,31 +809,37 @@ fn cancellable_tasks_project_the_whole_queue_head_first() {
         tick: 0,
         time_of_day: village_sim::TimeOfDay { hour: 0, minute: 0 },
         household_knows_pargeter_custom: false,
-        floors: Vec::new(),
+        places: Vec::new(),
+        portals: Vec::new(),
         objects: Vec::new(),
         residents: vec![ClientResidentSnapshot {
             id: SimId(3),
             definition_id: DefinitionId::new("person.newcomer_a"),
             display_name: "Rowan Bell".to_owned(),
             position: TilePosition {
-                floor: 0,
+                place: 0,
                 x: 0,
                 y: 0,
             },
-            toilet_need: Some(50),
-            autonomous_intention: None,
-            player_tasks: vec![
-                ClientPlayerTaskSnapshot {
-                    id: PlayerTaskId(29),
-                    state: ClientPlayerTaskState::Active,
-                },
-                ClientPlayerTaskSnapshot {
-                    id: PlayerTaskId(31),
-                    state: ClientPlayerTaskState::Paused,
-                },
-            ],
-            recent_perception: None,
-            attending_quiz: false,
+            household: true,
+            private: Some(HouseholdPrivateSnapshot {
+                toilet_need: Some(50),
+                autonomous_intention: None,
+                player_tasks: vec![
+                    ClientPlayerTaskSnapshot {
+                        id: PlayerTaskId(29),
+                        state: ClientPlayerTaskState::Active,
+                    },
+                    ClientPlayerTaskSnapshot {
+                        id: PlayerTaskId(31),
+                        state: ClientPlayerTaskState::Paused,
+                    },
+                ],
+                recent_perception: None,
+                attending_quiz: false,
+                memories: Vec::new(),
+                labels: Vec::new(),
+            }),
         }],
     };
 
@@ -637,7 +901,7 @@ fn order_feedback_uses_the_receipt_published_on_its_next_client_advance() {
         ..OrderState::default()
     };
 
-    simulation.submit_player_command(PlayerCommand::QueueUseToilet {
+    simulation.submit_player_command(PlayerCommand::QueueUseObject {
         task,
         resident,
         object: DefinitionId::new("object.cottage_toilet"),

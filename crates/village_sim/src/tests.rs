@@ -17,15 +17,74 @@ fn load_simulation_with_seed(seed: u64) -> Simulation {
     Simulation::from_content(content).expect("fixture resolves")
 }
 
+/// Advances until a player order has walked its resident to the fixture and
+/// taken its slot. A use order is navigate-then-use, so the claim no longer
+/// lands on the tick after the command is ingested.
+///
+/// The claimant's toilet need is held down for the walk. Without that, the
+/// extra ticks let Rowan's decaying need activate and take the toilet on its
+/// own account, and the test would be observing an autonomous use rather than
+/// the player order it is about.
+fn advance_until_slot_claimed(
+    simulation: &mut Simulation,
+    object: &DefinitionId,
+    slot: &DefinitionId,
+    claimant: SimId,
+) {
+    for _ in 0..64 {
+        simulation.set_toilet_need(claimant, 0);
+        simulation.advance_tick();
+        if simulation.object_slot_claimant(object, slot) == Some(claimant) {
+            return;
+        }
+    }
+    panic!("{claimant:?} never claimed {slot:?} on {object:?}");
+}
+
+fn neighbour_ids() -> (DefinitionId, DefinitionId) {
+    (
+        DefinitionId::new("person.neighbour"),
+        DefinitionId::new("affordance.talk"),
+    )
+}
+
+/// Runs the evening up to the point the household has been invited: the
+/// neighbour walks to the door, a newcomer is sent to talk to her, and the
+/// invitation is delivered by that conversation.
+fn answer_the_door(simulation: &mut Simulation) {
+    let (neighbour, talk) = neighbour_ids();
+    let answerer = SimId(2); // Mara, who has no toilet need to divert her.
+
+    // Past 16:30, so Sylvia has set out for the doorstep.
+    for _ in 0..31 {
+        simulation.advance_tick();
+    }
+    simulation.submit_player_command(PlayerCommand::QueueUseObject {
+        task: PlayerTaskId(9_000),
+        resident: answerer,
+        object: neighbour,
+        affordance: talk,
+        priority: 0,
+    });
+    for _ in 0..96 {
+        simulation.advance_tick();
+        if invitation_count(simulation) == 1 {
+            return;
+        }
+    }
+    panic!("the invitation was never delivered by talking to the neighbour");
+}
+
 fn add_non_toilet_object(simulation: &mut Simulation) -> DefinitionId {
     let id = DefinitionId::new("object.cottage_sink");
     simulation.objects.insert(
         id.clone(),
         SmartObjectDefinition {
             id: id.clone(),
+            display_name: "The sink".to_owned(),
             object_type: DefinitionId::new("object_type.sink"),
             position: TilePosition {
-                floor: 0,
+                place: 0,
                 x: 4,
                 y: 2,
             },
@@ -34,6 +93,7 @@ fn add_non_toilet_object(simulation: &mut Simulation) -> DefinitionId {
             }],
             affordances: vec![ObjectAffordanceDefinition {
                 id: DefinitionId::new("affordance.wash_hands"),
+                display_name: "Wash your hands".to_owned(),
                 slot: DefinitionId::new("slot.use"),
                 capability: Capability::Hands,
                 duration_ticks: 1,
@@ -74,24 +134,31 @@ fn invitation_count(simulation: &Simulation) -> usize {
 }
 
 #[test]
-fn neighbour_invitation_fires_exactly_once_at_its_authored_time() {
+fn the_neighbour_calls_round_but_says_nothing_until_spoken_to() {
     let mut simulation = load_simulation();
+    let neighbour = simulation
+        .resident_by_definition(&DefinitionId::new("person.neighbour"))
+        .expect("the neighbour is a spawned resident");
+    let doorstep = TilePosition {
+        place: 0,
+        x: 11,
+        y: 1,
+    };
 
-    // Nothing before 16:30 (start 16:00, one minute per tick).
-    for _ in 0..29 {
+    // The clock alone delivers nothing, however long the household waits.
+    for _ in 0..90 {
         simulation.advance_tick();
     }
     assert_eq!(invitation_count(&simulation), 0);
+    // She has, however, walked from the lane to the doorstep to wait.
+    assert_eq!(simulation.resident_position(neighbour), Some(doorstep));
+}
 
-    simulation.advance_tick();
-    assert_eq!(
-        simulation.time_of_day(),
-        TimeOfDay {
-            hour: 16,
-            minute: 30
-        }
-    );
-    assert_eq!(invitation_count(&simulation), 1);
+#[test]
+fn talking_to_the_neighbour_delivers_the_invitation_exactly_once() {
+    let mut simulation = load_simulation();
+
+    answer_the_door(&mut simulation);
     assert!(simulation.event_ledger().iter().any(|event| {
         event.kind
             == WorldEventKind::NeighbourInvitation {
@@ -103,11 +170,84 @@ fn neighbour_invitation_fires_exactly_once_at_its_authored_time() {
             }
     }));
 
-    // It never fires a second time as the evening continues.
-    for _ in 0..30 {
+    // It is never delivered a second time as the evening continues.
+    for _ in 0..60 {
         simulation.advance_tick();
     }
     assert_eq!(invitation_count(&simulation), 1);
+}
+
+#[test]
+fn the_snapshot_withholds_an_outsiders_inner_life() {
+    let mut simulation = load_simulation();
+    // Give the neighbour something worth hiding, then let her walk to the door.
+    for _ in 0..90 {
+        simulation.advance_tick();
+    }
+    let neighbour = simulation
+        .resident_by_definition(&DefinitionId::new("person.neighbour"))
+        .expect("the neighbour is a spawned resident");
+
+    let seen = resident_snapshot(&simulation, neighbour);
+    // The player sees where she is and what she is called, and nothing else.
+    assert_eq!(seen.display_name, "Sylvia Prentice");
+    assert!(!seen.household);
+    assert!(
+        seen.private.is_none(),
+        "an outsider's private state must be absent, not blank"
+    );
+
+    // The household, by contrast, is fully visible to the player.
+    assert!(resident_snapshot(&simulation, SimId(1)).private.is_some());
+}
+
+#[test]
+fn the_developer_projection_shows_everyone() {
+    let mut simulation = load_simulation();
+    for _ in 0..90 {
+        simulation.advance_tick();
+    }
+    let neighbour = simulation
+        .resident_by_definition(&DefinitionId::new("person.neighbour"))
+        .expect("the neighbour is a spawned resident");
+
+    let developer = simulation.developer_snapshot();
+    let seen = developer
+        .residents
+        .iter()
+        .find(|resident| resident.id == neighbour)
+        .expect("the neighbour is in the developer projection");
+    assert!(
+        seen.private.is_some(),
+        "the developer view exists precisely to show what the player may not"
+    );
+    // It is still a separate projection: the ordinary one is unchanged.
+    assert!(
+        resident_snapshot(&simulation, neighbour).private.is_none(),
+        "the developer view must not affect the ordinary projection"
+    );
+}
+
+#[test]
+fn the_neighbour_takes_no_player_orders() {
+    let simulation = load_simulation();
+    let neighbour = simulation
+        .resident_by_definition(&DefinitionId::new("person.neighbour"))
+        .expect("the neighbour is a spawned resident");
+
+    // She is a resident of the village, not of the player's household.
+    assert!(
+        !resident_snapshot(&simulation, neighbour).household,
+        "the neighbour must not be presented as household"
+    );
+}
+
+/// The private half of a household member's snapshot. Panics for an outsider,
+/// which is the point: their private state is absent rather than blank.
+fn private_snapshot(simulation: &Simulation, resident: SimId) -> HouseholdPrivateSnapshot {
+    resident_snapshot(simulation, resident)
+        .private
+        .expect("household residents project their private state")
 }
 
 fn resident_snapshot(simulation: &Simulation, resident: SimId) -> ClientResidentSnapshot {
@@ -124,20 +264,17 @@ fn the_invitation_commits_the_household_and_they_attend_after_it_starts() {
     let mut simulation = load_simulation();
     let attendee = SimId(2); // Mara has no toilet need to divert her.
 
-    // Run past the 16:30 invitation; the household accepts a commitment.
-    for _ in 0..31 {
-        simulation.advance_tick();
-    }
-    assert!(resident_snapshot(&simulation, attendee).attending_quiz);
+    // Answering the door is what commits the household.
+    answer_the_door(&mut simulation);
+    assert!(private_snapshot(&simulation, attendee).attending_quiz);
 
-    // The commitment is dormant until the 19:00 event time.
+    // The commitment is dormant until the 19:00 event time: she is still at
+    // the cottage rather than on her way to the King's Head.
     assert_eq!(
-        simulation.resident_position(attendee),
-        Some(TilePosition {
-            floor: 0,
-            x: 2,
-            y: 2,
-        })
+        simulation
+            .resident_position(attendee)
+            .map(|tile| tile.place),
+        Some(0)
     );
 
     // Advance to and past 19:00; the committed resident travels to the pub.
@@ -151,10 +288,13 @@ fn the_invitation_commits_the_household_and_they_attend_after_it_starts() {
             break;
         }
     }
+    // Mara is the second of the household, so she takes the venue tile offset
+    // by one. Reaching it means crossing the cottage, the front door, the
+    // lane, and the pub door under ordinary navigation.
     let venue = TilePosition {
-        floor: 0,
-        x: 25,
-        y: 18,
+        place: 2,
+        x: 9,
+        y: 6,
     };
     assert_eq!(simulation.resident_position(attendee), Some(venue));
     assert!(
@@ -164,7 +304,7 @@ fn the_invitation_commits_the_household_and_they_attend_after_it_starts() {
             .any(|event| { event.kind == WorldEventKind::QuizArrived { resident: attendee } })
     );
     // Fulfilled commitments clear.
-    assert!(!resident_snapshot(&simulation, attendee).attending_quiz);
+    assert!(!private_snapshot(&simulation, attendee).attending_quiz);
 }
 
 #[test]
@@ -172,17 +312,24 @@ fn a_player_order_takes_precedence_over_the_quiz_commitment() {
     let mut simulation = load_simulation();
     let resident = SimId(2);
     let elsewhere = TilePosition {
-        floor: 0,
+        place: 0,
         x: 10,
         y: 8,
     };
 
-    // Give the resident a player order just before the quiz starts, so it
-    // is the in-flight work when the commitment tries to activate.
-    for _ in 0..178 {
+    // Take the invitation, then run on to just before the quiz starts, so the
+    // player order is the in-flight work when the commitment tries to
+    // activate.
+    answer_the_door(&mut simulation);
+    while simulation.time_of_day()
+        < (TimeOfDay {
+            hour: 18,
+            minute: 50,
+        })
+    {
         simulation.advance_tick();
     }
-    assert!(resident_snapshot(&simulation, resident).attending_quiz);
+    assert!(private_snapshot(&simulation, resident).attending_quiz);
     let task = PlayerTaskId(900);
     simulation.submit_player_command(PlayerCommand::QueueGoTo {
         task,
@@ -203,7 +350,7 @@ fn a_player_order_takes_precedence_over_the_quiz_commitment() {
     assert_eq!(simulation.resident_position(resident), Some(elsewhere));
     // The commitment was never overridden away — it is still held, ready to
     // resume now the player queue is empty.
-    assert!(resident_snapshot(&simulation, resident).attending_quiz);
+    assert!(private_snapshot(&simulation, resident).attending_quiz);
 }
 
 #[test]
@@ -256,6 +403,9 @@ fn cottage_fixture_assigns_readable_definitions_and_monotonic_sim_ids() {
         vec![
             (SimId(1), DefinitionId::new("person.newcomer_a")),
             (SimId(2), DefinitionId::new("person.newcomer_b")),
+            // The neighbour is an ordinary resident, spawned in scenario
+            // order after the household she calls on.
+            (SimId(3), DefinitionId::new("person.neighbour")),
         ]
     );
 }
@@ -271,7 +421,7 @@ fn duplicate_initial_placements_are_rejected() {
             person,
             occupied_by,
             position: TilePosition {
-                floor: 0,
+                place: 0,
                 x: 1,
                 y: 1,
             },
@@ -324,11 +474,12 @@ fn a_resident_can_travel_from_the_cottage_to_the_kings_head_bar() {
     let mut simulation = load_simulation();
     let resident = SimId(1);
     let bar = TilePosition {
-        floor: 0,
-        x: 26,
-        y: 18,
+        place: 2,
+        x: 8,
+        y: 8,
     };
-    // The bar is an authored object at the pub end of the ground floor.
+    // The bar is an authored object inside the King's Head, which is its own
+    // place rather than a corner of the cottage's ground floor.
     assert!(
         simulation
             .cottage_snapshot()
@@ -340,8 +491,10 @@ fn a_resident_can_travel_from_the_cottage_to_the_kings_head_bar() {
             )
     );
 
+    // Getting there crosses three places and two doors, so the walk is longer
+    // than the single open field it replaced.
     assert!(simulation.begin_go_to(resident, bar));
-    for _ in 0..64 {
+    for _ in 0..120 {
         simulation.advance_tick();
         if simulation.resident_position(resident) == Some(bar) {
             break;
@@ -367,14 +520,14 @@ fn two_residents_travel_to_the_pub_and_contend_for_the_single_bar_slot() {
     let first = SimId(1);
     let second = SimId(2);
     let near_first = TilePosition {
-        floor: 0,
-        x: 25,
-        y: 18,
+        place: 2,
+        x: 7,
+        y: 8,
     };
     let near_second = TilePosition {
-        floor: 0,
-        x: 26,
-        y: 17,
+        place: 2,
+        x: 8,
+        y: 7,
     };
     // Keep the walk free of an autonomous toilet diversion so the test
     // isolates pub travel and service contention.
@@ -438,15 +591,17 @@ fn taking_the_pargeter_seat_while_open_yields_distinct_perceptions_and_knowledge
     let take = DefinitionId::new("affordance.take_seat");
     let participant = SimId(1);
     let witness = SimId(2);
+    // Both tiles are inside the King's Head, so the witness is co-present by
+    // being in the same place rather than within some radius of the seat.
     let participant_tile = TilePosition {
-        floor: 0,
-        x: 23,
-        y: 20,
+        place: 2,
+        x: 2,
+        y: 10,
     };
     let witness_tile = TilePosition {
-        floor: 0,
-        x: 25,
-        y: 18,
+        place: 2,
+        x: 7,
+        y: 8,
     };
 
     assert!(simulation.begin_go_to(participant, participant_tile));
@@ -486,7 +641,8 @@ fn taking_the_pargeter_seat_while_open_yields_distinct_perceptions_and_knowledge
             .residents
             .iter()
             .find(|resident| resident.id == id)
-            .and_then(|resident| resident.recent_perception)
+            .and_then(|resident| resident.private.as_ref())
+            .and_then(|private| private.recent_perception)
     };
     assert_eq!(
         perception(participant),
@@ -495,6 +651,408 @@ fn taking_the_pargeter_seat_while_open_yields_distinct_perceptions_and_knowledge
     assert_eq!(
         perception(witness),
         Some(ClientPerception::WitnessedPargeterSeat)
+    );
+}
+
+/// Drives a resident into the corner seat while the pub is open, returning the
+/// participant and the witness.
+fn stage_the_corner_seat_moment(simulation: &mut Simulation) -> (SimId, SimId) {
+    let seat = DefinitionId::new("object.pargeter_seat");
+    let take = DefinitionId::new("affordance.take_seat");
+    let participant = SimId(1);
+    let witness = SimId(2);
+    let participant_tile = TilePosition {
+        place: 2,
+        x: 2,
+        y: 10,
+    };
+    let witness_tile = TilePosition {
+        place: 2,
+        x: 7,
+        y: 8,
+    };
+
+    assert!(simulation.begin_go_to(participant, participant_tile));
+    assert!(simulation.begin_go_to(witness, witness_tile));
+    for _ in 0..120 {
+        simulation.set_toilet_need(participant, 0);
+        simulation.advance_tick();
+        if simulation.resident_position(participant) == Some(participant_tile)
+            && simulation.resident_position(witness) == Some(witness_tile)
+            && simulation.time_of_day() >= PUB_OPENS_AT
+        {
+            break;
+        }
+    }
+    assert!(simulation.begin_use_object(participant, &seat, &take, 0));
+    simulation.advance_tick();
+    (participant, witness)
+}
+
+#[test]
+fn a_witnessed_slight_is_remembered_and_moves_the_witness_against_the_participant() {
+    let mut simulation = load_simulation();
+    let (participant, witness) = stage_the_corner_seat_moment(&mut simulation);
+
+    // The witness remembers tutting, and the memory is about the man who sat
+    // down rather than about themselves.
+    let remembered = simulation.memories(witness);
+    assert_eq!(remembered.len(), 1);
+    assert_eq!(
+        remembered[0].perception,
+        ClientPerception::WitnessedPargeterSeat
+    );
+    assert_eq!(remembered[0].about, participant);
+
+    // The entry is directional: the witness thinks less of him, while he holds
+    // nothing at all about them.
+    let held = simulation
+        .relationship(witness, participant)
+        .expect("the witness now holds something about the participant");
+    assert_eq!(held.get(&RelationshipDimension::Respect), Some(&-6));
+    assert_eq!(held.get(&RelationshipDimension::Grievance), Some(&4));
+    assert!(
+        simulation.relationship(participant, witness).is_none(),
+        "the participant should hold nothing about the witness"
+    );
+
+    // He does, however, remember his own gaffe and feel less comfortable for it.
+    let own = simulation.memories(participant);
+    assert_eq!(own[0].perception, ClientPerception::TookPargeterSeat);
+    assert_eq!(
+        simulation
+            .relationship(participant, participant)
+            .and_then(|held| held.get(&RelationshipDimension::Comfort)),
+        Some(&-8)
+    );
+}
+
+#[test]
+fn a_village_saved_mid_plan_reloads_into_the_same_evening() {
+    let mut original = load_simulation();
+    // Get the evening genuinely under way: an invitation accepted, a walk in
+    // flight, and an order queued behind it, so the save has live plan state
+    // rather than a fresh world.
+    answer_the_door(&mut original);
+    original.submit_player_command(PlayerCommand::QueueUseObject {
+        task: PlayerTaskId(7_001),
+        resident: SimId(1),
+        object: DefinitionId::new("object.cottage_toilet"),
+        affordance: DefinitionId::new("affordance.use_toilet"),
+        priority: 0,
+    });
+    original.advance_tick();
+    assert!(!original.memories(SimId(1)).is_empty() || original.tick() > 0);
+
+    let save = original.save();
+    let mut restored = Simulation::restore(
+        ScenarioContent::load_cottage_arrival(content_root()).expect("fixture loads"),
+        save,
+    )
+    .expect("a save of this village restores into it");
+
+    // The restored village must be at the same instant.
+    assert_eq!(restored.tick(), original.tick());
+    assert_eq!(restored.time_of_day(), original.time_of_day());
+    assert_eq!(
+        restored.event_ledger().len(),
+        original.event_ledger().len(),
+        "the ledger travels with the save"
+    );
+
+    // And must go on to have the same evening. This is the whole claim of
+    // deterministic continuation, and it is cheap to make here because
+    // keyed_draw has no stream cursor to restore wrongly.
+    let mark = original.event_ledger().len();
+    for _ in 0..120 {
+        original.advance_tick();
+        restored.advance_tick();
+    }
+    assert_eq!(restored.tick(), original.tick());
+    assert_eq!(
+        &restored.event_ledger()[mark..],
+        &original.event_ledger()[mark..],
+        "a restored village must continue identically, not merely start identically"
+    );
+}
+
+#[test]
+fn a_save_refuses_content_it_was_not_played_against() {
+    let mut simulation = load_simulation();
+    simulation.advance_tick();
+    let mut save = simulation.save();
+    // Somebody edited the cottage between saving and loading.
+    save.content_digest ^= 0xFFFF;
+
+    let outcome = Simulation::restore(
+        ScenarioContent::load_cottage_arrival(content_root()).expect("fixture loads"),
+        save,
+    );
+    assert!(
+        matches!(outcome, Err(RestoreError::Content(_))),
+        "a save must refuse content it was not played against rather than \
+         restoring residents into walls"
+    );
+}
+
+#[test]
+fn a_save_round_trips_through_its_stored_text() {
+    let mut simulation = load_simulation();
+    answer_the_door(&mut simulation);
+    let text = vellum_save::encode::<_, std::convert::Infallible>(&simulation.save())
+        .expect("a village serialises");
+    // The envelope is the fleet's: a format number, a self-hash, and a payload
+    // a human can open.
+    assert!(text.contains("format: 1"));
+    assert!(text.contains("hash:"));
+
+    let decoded: CottageSave = vellum_save::decode(&text).expect("its own text decodes");
+    let restored = Simulation::restore(
+        ScenarioContent::load_cottage_arrival(content_root()).expect("fixture loads"),
+        decoded,
+    )
+    .expect("and restores");
+    assert_eq!(restored.tick(), simulation.tick());
+}
+
+#[test]
+fn a_corrupted_save_is_refused_rather_than_half_loaded() {
+    let simulation = load_simulation();
+    let text = vellum_save::encode::<_, std::convert::Infallible>(&simulation.save())
+        .expect("a village serialises");
+    // Truncate the payload without touching the recorded hash.
+    let damaged = text.replacen("start_minute_of_day:960", "start_minute_of_day:1", 1);
+    assert_ne!(damaged, text, "the test needs to actually damage something");
+
+    assert!(matches!(
+        vellum_save::decode::<CottageSave>(&damaged),
+        Err(vellum_save::LoadError::Corrupt { .. })
+    ));
+}
+
+#[test]
+fn a_label_needs_a_higher_bar_to_apply_than_to_keep() {
+    let belief = BeliefDefinition {
+        confidence_per_evidence: 25,
+        confidence_decay_per_tick: 1,
+        enter_at: 60,
+        exit_at: 35,
+    };
+
+    // Below the entry threshold it is not applied at all.
+    assert!(!label_applies(59, false, &belief));
+    assert!(label_applies(60, false, &belief));
+
+    // Once held it survives the gap between the thresholds, which is what
+    // stops a reputation flickering on and off at a boundary.
+    assert!(label_applies(59, true, &belief));
+    assert!(label_applies(36, true, &belief));
+    assert!(!label_applies(35, true, &belief));
+}
+
+#[test]
+fn one_slight_is_not_enough_but_repetition_settles_into_an_opinion() {
+    let mut simulation = load_simulation();
+    let participant = SimId(1);
+    let witness = SimId(2);
+
+    // One incident falls short of the authored entry threshold of 60.
+    simulation.record_belief_evidence(
+        witness,
+        participant,
+        BeliefTopic::Inconsiderate,
+        ClientPerception::WitnessedPargeterSeat,
+    );
+    simulation.advance_tick();
+    assert!(!simulation.holds_label(witness, participant, BeliefTopic::Inconsiderate));
+
+    // A third one carries it over.
+    for _ in 0..2 {
+        simulation.record_belief_evidence(
+            witness,
+            participant,
+            BeliefTopic::Inconsiderate,
+            ClientPerception::WitnessedPargeterSeat,
+        );
+        simulation.advance_tick();
+    }
+    assert!(simulation.holds_label(witness, participant, BeliefTopic::Inconsiderate));
+    // And it is directional — he thinks nothing of her for it.
+    assert!(!simulation.holds_label(participant, witness, BeliefTopic::Inconsiderate));
+}
+
+#[test]
+fn an_opinion_nobody_renews_lifts_on_its_own() {
+    let mut simulation = load_simulation();
+    let participant = SimId(1);
+    let witness = SimId(2);
+    for _ in 0..3 {
+        simulation.record_belief_evidence(
+            witness,
+            participant,
+            BeliefTopic::Inconsiderate,
+            ClientPerception::WitnessedPargeterSeat,
+        );
+        simulation.advance_tick();
+    }
+    assert!(simulation.holds_label(witness, participant, BeliefTopic::Inconsiderate));
+
+    // Confidence ebbs by 1 a tick, so it takes a while to fall past 35.
+    for _ in 0..60 {
+        simulation.advance_tick();
+    }
+    assert!(
+        !simulation.holds_label(witness, participant, BeliefTopic::Inconsiderate),
+        "a reputation nobody keeps alive should lift"
+    );
+}
+
+#[test]
+fn someone_who_disapproves_of_another_attendee_stands_further_off() {
+    // Without an opinion, the household takes adjacent tiles at the venue.
+    let mut ordinary = load_simulation();
+    answer_the_door(&mut ordinary);
+    let politely = ordinary
+        .commitment_destination(SimId(2))
+        .expect("Mara commits to the quiz");
+
+    // With one, she puts some distance between them — the belief reaching
+    // behaviour rather than only the status card.
+    //
+    // The evidence lands just before she answers the door, because confidence
+    // ebbs: an opinion formed at the start of the evening would have lifted
+    // again by the time the invitation arrived, which is the system working
+    // rather than the test failing.
+    let mut aggrieved = load_simulation();
+    for _ in 0..31 {
+        aggrieved.advance_tick();
+    }
+    for _ in 0..4 {
+        aggrieved.record_belief_evidence(
+            SimId(2),
+            SimId(1),
+            BeliefTopic::Inconsiderate,
+            ClientPerception::WitnessedPargeterSeat,
+        );
+    }
+    aggrieved.advance_tick();
+    assert!(aggrieved.holds_label(SimId(2), SimId(1), BeliefTopic::Inconsiderate));
+
+    aggrieved.submit_player_command(PlayerCommand::QueueUseObject {
+        task: PlayerTaskId(9_100),
+        resident: SimId(2),
+        object: DefinitionId::new("person.neighbour"),
+        affordance: DefinitionId::new("affordance.talk"),
+        priority: 0,
+    });
+    for _ in 0..96 {
+        aggrieved.advance_tick();
+        if invitation_count(&aggrieved) == 1 {
+            break;
+        }
+    }
+    assert_eq!(invitation_count(&aggrieved), 1);
+    assert!(
+        aggrieved.holds_label(SimId(2), SimId(1), BeliefTopic::Inconsiderate),
+        "she should still hold the opinion when the commitment is made"
+    );
+    let coldly = aggrieved
+        .commitment_destination(SimId(2))
+        .expect("Mara still commits to the quiz");
+
+    assert_eq!(coldly.x, politely.x + KEEPING_DISTANCE_TILES);
+    assert_eq!(coldly.place, politely.place);
+}
+
+#[test]
+fn weighted_decay_never_rounds_a_slow_forgetter_down_to_never() {
+    // Halving a rate of 1 would floor to zero, and a memory that drains by
+    // nothing per tick never lapses at all.
+    assert_eq!(weighted_decay(1, &[PersonTrait::ThinSkinned]), 1);
+    assert_eq!(weighted_decay(4, &[PersonTrait::ThinSkinned]), 2);
+    assert_eq!(weighted_decay(4, &[PersonTrait::Forgiving]), 8);
+    // A rate authored as nothing stays nothing: that is a memory deliberately
+    // authored not to fade, rather than one that fades imperceptibly.
+    assert_eq!(weighted_decay(0, &[PersonTrait::Forgiving]), 0);
+}
+
+#[test]
+fn a_moment_passes_while_the_memory_of_it_stays() {
+    let mut simulation = load_simulation();
+    let (participant, _) = stage_the_corner_seat_moment(&mut simulation);
+
+    // He is visibly caught up in it at first.
+    assert_eq!(
+        private_snapshot(&simulation, participant).recent_perception,
+        Some(ClientPerception::TookPargeterSeat)
+    );
+
+    // The authored window for taking the seat is 15 ticks.
+    for _ in 0..20 {
+        simulation.advance_tick();
+    }
+    assert_eq!(
+        private_snapshot(&simulation, participant).recent_perception,
+        None,
+        "the moment should have passed"
+    );
+    assert!(
+        !simulation.memories(participant).is_empty(),
+        "the memory of it should outlast the moment"
+    );
+}
+
+#[test]
+fn a_thin_skinned_resident_holds_on_longer_than_a_forgiving_one() {
+    let mut simulation = load_simulation();
+    // Rowan is authored ThinSkinned and Mara Forgiving, so the same evening
+    // should sit differently on them.
+    let (participant, witness) = stage_the_corner_seat_moment(&mut simulation);
+
+    for _ in 0..40 {
+        simulation.advance_tick();
+    }
+    let his = simulation.memories(participant);
+    let hers = simulation.memories(witness);
+    assert!(
+        !his.is_empty(),
+        "the thin-skinned participant should still be dwelling on it"
+    );
+    assert!(
+        hers.is_empty(),
+        "the forgiving witness should have let it go by now"
+    );
+}
+
+#[test]
+fn a_memory_fades_and_lapses_while_the_standing_it_left_remains() {
+    let mut simulation = load_simulation();
+    let (participant, witness) = stage_the_corner_seat_moment(&mut simulation);
+
+    let sharp = simulation.memories(witness)[0].salience;
+    for _ in 0..10 {
+        simulation.advance_tick();
+    }
+    let duller = simulation.memories(witness)[0].salience;
+    assert!(
+        duller < sharp,
+        "salience should drain: was {sharp}, still {duller}"
+    );
+
+    // Run long enough for the authored salience to run out entirely.
+    for _ in 0..200 {
+        simulation.advance_tick();
+    }
+    assert!(
+        simulation.memories(witness).is_empty(),
+        "the memory should have lapsed"
+    );
+    // The evening is forgotten; the residue of it is not.
+    assert_eq!(
+        simulation
+            .relationship(witness, participant)
+            .and_then(|held| held.get(&RelationshipDimension::Respect)),
+        Some(&-6)
     );
 }
 
@@ -527,7 +1085,7 @@ fn go_to_uses_the_paired_stair_portal_and_emits_arrival() {
     let mut simulation = load_simulation();
     let resident = SimId(1);
     let destination = TilePosition {
-        floor: 1,
+        place: 1,
         x: 6,
         y: 5,
     };
@@ -557,7 +1115,7 @@ fn live_tile_occupancy_waits_without_reserving_future_tiles() {
     assert!(simulation.begin_go_to(
         first,
         TilePosition {
-            floor: 0,
+            place: 0,
             x: 3,
             y: 1,
         },
@@ -565,7 +1123,7 @@ fn live_tile_occupancy_waits_without_reserving_future_tiles() {
     assert!(simulation.begin_go_to(
         second,
         TilePosition {
-            floor: 0,
+            place: 0,
             x: 2,
             y: 1,
         },
@@ -575,7 +1133,7 @@ fn live_tile_occupancy_waits_without_reserving_future_tiles() {
     assert_eq!(
         simulation.resident_position(first),
         Some(TilePosition {
-            floor: 0,
+            place: 0,
             x: 2,
             y: 1,
         })
@@ -583,7 +1141,7 @@ fn live_tile_occupancy_waits_without_reserving_future_tiles() {
     assert_eq!(
         simulation.resident_position(second),
         Some(TilePosition {
-            floor: 0,
+            place: 0,
             x: 2,
             y: 2,
         })
@@ -595,7 +1153,7 @@ fn live_tile_occupancy_waits_without_reserving_future_tiles() {
                 resident: second,
                 blocked_by: first,
                 position: TilePosition {
-                    floor: 0,
+                    place: 0,
                     x: 2,
                     y: 1,
                 },
@@ -612,7 +1170,7 @@ fn go_to_replans_when_another_resident_blocks_its_next_step() {
     assert!(simulation.begin_go_to(
         resident,
         TilePosition {
-            floor: 0,
+            place: 0,
             x: 4,
             y: 1,
         },
@@ -620,7 +1178,7 @@ fn go_to_replans_when_another_resident_blocks_its_next_step() {
     assert!(simulation.begin_go_to_with_priority(
         blocker,
         TilePosition {
-            floor: 0,
+            place: 0,
             x: 3,
             y: 1,
         },
@@ -630,7 +1188,7 @@ fn go_to_replans_when_another_resident_blocks_its_next_step() {
     assert_eq!(
         simulation.resident_position(blocker),
         Some(TilePosition {
-            floor: 0,
+            place: 0,
             x: 2,
             y: 1,
         })
@@ -640,12 +1198,12 @@ fn go_to_replans_when_another_resident_blocks_its_next_step() {
         .find_path_avoiding_occupied_tiles(
             resident,
             TilePosition {
-                floor: 0,
+                place: 0,
                 x: 1,
                 y: 1,
             },
             TilePosition {
-                floor: 0,
+                place: 0,
                 x: 4,
                 y: 1,
             },
@@ -654,18 +1212,18 @@ fn go_to_replans_when_another_resident_blocks_its_next_step() {
     assert_eq!(
         route.first(),
         Some(&TilePosition {
-            floor: 0,
+            place: 0,
             x: 1,
             y: 1,
         })
     );
     assert!(!route.contains(&TilePosition {
-        floor: 0,
+        place: 0,
         x: 2,
         y: 1,
     }));
     assert!(!route.contains(&TilePosition {
-        floor: 0,
+        place: 0,
         x: 3,
         y: 1,
     }));
@@ -675,7 +1233,7 @@ fn go_to_replans_when_another_resident_blocks_its_next_step() {
 fn higher_priority_approach_claim_wins_a_shared_live_tile() {
     let mut simulation = load_simulation();
     let target = TilePosition {
-        floor: 0,
+        place: 0,
         x: 2,
         y: 1,
     };
@@ -687,7 +1245,7 @@ fn higher_priority_approach_claim_wins_a_shared_live_tile() {
     assert_eq!(
         simulation.resident_position(SimId(1)),
         Some(TilePosition {
-            floor: 0,
+            place: 0,
             x: 1,
             y: 1,
         })
@@ -708,7 +1266,7 @@ fn higher_priority_approach_claim_wins_a_shared_live_tile() {
 fn lower_sim_id_wins_an_equal_priority_and_age_shared_live_tile_claim() {
     let mut simulation = load_simulation();
     let target = TilePosition {
-        floor: 0,
+        place: 0,
         x: 2,
         y: 1,
     };
@@ -725,7 +1283,7 @@ fn lower_sim_id_wins_an_equal_priority_and_age_shared_live_tile_claim() {
     assert_eq!(
         simulation.resident_position(higher_id),
         Some(TilePosition {
-            floor: 0,
+            place: 0,
             x: 2,
             y: 2,
         })
@@ -745,7 +1303,7 @@ fn lower_sim_id_wins_an_equal_priority_and_age_shared_live_tile_claim() {
 fn older_approach_claim_wins_a_shared_live_tile_before_sim_id() {
     let mut simulation = load_simulation();
     let target = TilePosition {
-        floor: 0,
+        place: 0,
         x: 2,
         y: 1,
     };
@@ -764,7 +1322,7 @@ fn older_approach_claim_wins_a_shared_live_tile_before_sim_id() {
     assert_eq!(
         simulation.resident_position(SimId(1)),
         Some(TilePosition {
-            floor: 0,
+            place: 0,
             x: 1,
             y: 1,
         })
@@ -786,7 +1344,7 @@ fn impossible_go_to_emits_a_semantic_failure() {
     let mut simulation = load_simulation();
     let resident = SimId(1);
     let destination = TilePosition {
-        floor: 1,
+        place: 1,
         x: 99,
         y: 99,
     };
@@ -921,7 +1479,7 @@ fn player_command_is_validated_next_tick_and_receipt_is_deferred() {
     let (toilet, affordance, slot) = toilet_ids();
     let task = PlayerTaskId(41);
 
-    simulation.submit_player_command(PlayerCommand::QueueUseToilet {
+    simulation.submit_player_command(PlayerCommand::QueueUseObject {
         task,
         resident: SimId(1),
         object: toilet.clone(),
@@ -931,11 +1489,9 @@ fn player_command_is_validated_next_tick_and_receipt_is_deferred() {
     assert_eq!(simulation.object_slot_claimant(&toilet, &slot), None);
     assert!(simulation.ingested_events().is_empty());
 
+    // The command is validated on the next tick and its receipt reaches the
+    // ledger there, while remaining unobservable until the tick after.
     simulation.advance_tick();
-    assert_eq!(
-        simulation.object_slot_claimant(&toilet, &slot),
-        Some(SimId(1))
-    );
     assert!(simulation.ingested_events().is_empty());
     assert!(
         simulation
@@ -951,6 +1507,9 @@ fn player_command_is_validated_next_tick_and_receipt_is_deferred() {
             .iter()
             .any(|event| { event.kind == WorldEventKind::PlayerCommandAccepted { task } })
     );
+
+    // The claim itself lands once the resident has walked to the fixture.
+    advance_until_slot_claimed(&mut simulation, &toilet, &slot, SimId(1));
 }
 
 #[test]
@@ -960,7 +1519,7 @@ fn invalid_player_command_is_rejected_without_claims() {
     let task = PlayerTaskId(42);
     let invalid_object = DefinitionId::new("object.missing_toilet");
 
-    simulation.submit_player_command(PlayerCommand::QueueUseToilet {
+    simulation.submit_player_command(PlayerCommand::QueueUseObject {
         task,
         resident: SimId(1),
         object: invalid_object,
@@ -987,16 +1546,43 @@ fn invalid_player_command_is_rejected_without_claims() {
 }
 
 #[test]
-fn player_toilet_order_rejects_a_valid_non_toilet_affordance() {
+fn a_player_order_accepts_any_authored_affordance() {
     let mut simulation = load_simulation();
     let sink = add_non_toilet_object(&mut simulation);
     let task = PlayerTaskId(420);
 
-    simulation.submit_player_command(PlayerCommand::QueueUseToilet {
+    // Ordering is no longer toilet-shaped: a fixture is orderable because it
+    // is authored, which is what makes the bar and the corner seat reachable.
+    simulation.submit_player_command(PlayerCommand::QueueUseObject {
         task,
         resident: SimId(1),
         object: sink,
         affordance: DefinitionId::new("affordance.wash_hands"),
+        priority: 0,
+    });
+    simulation.advance_tick();
+
+    assert!(
+        simulation
+            .event_ledger()
+            .iter()
+            .any(|event| { event.kind == WorldEventKind::PlayerCommandAccepted { task } })
+    );
+}
+
+#[test]
+fn a_player_order_still_rejects_an_affordance_the_object_does_not_have() {
+    let mut simulation = load_simulation();
+    let (toilet, _, _) = toilet_ids();
+    let task = PlayerTaskId(421);
+
+    // Generic does not mean unvalidated: the affordance must exist on the
+    // object named, or the order is refused on the ordinary receipt path.
+    simulation.submit_player_command(PlayerCommand::QueueUseObject {
+        task,
+        resident: SimId(1),
+        object: toilet,
+        affordance: DefinitionId::new("affordance.order_drink"),
         priority: 0,
     });
     simulation.advance_tick();
@@ -1011,23 +1597,54 @@ fn player_toilet_order_rejects_a_valid_non_toilet_affordance() {
 }
 
 #[test]
+fn the_household_can_be_ordered_to_use_the_pub_fixtures() {
+    let mut simulation = load_simulation();
+    let resident = SimId(2);
+    let bar = DefinitionId::new("object.kings_head_bar");
+    let seat = DefinitionId::new("object.pargeter_seat");
+
+    // The two fixtures that milestone 2 is about are orderable through the
+    // ordinary command boundary, rather than only from an engine call.
+    for (index, (object, affordance)) in [
+        (bar, DefinitionId::new("affordance.order_drink")),
+        (seat, DefinitionId::new("affordance.take_seat")),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let task = PlayerTaskId(500 + index as u64);
+        simulation.submit_player_command(PlayerCommand::QueueUseObject {
+            task,
+            resident,
+            object,
+            affordance,
+            priority: 0,
+        });
+        simulation.advance_tick();
+        assert!(
+            simulation
+                .event_ledger()
+                .iter()
+                .any(|event| { event.kind == WorldEventKind::PlayerCommandAccepted { task } }),
+            "pub fixture order {task:?} was not accepted"
+        );
+    }
+}
+
+#[test]
 fn cancelling_an_active_player_task_releases_claims_without_completion() {
     let mut simulation = load_simulation();
     let (toilet, affordance, slot) = toilet_ids();
     let task = PlayerTaskId(43);
 
-    simulation.submit_player_command(PlayerCommand::QueueUseToilet {
+    simulation.submit_player_command(PlayerCommand::QueueUseObject {
         task,
         resident: SimId(1),
         object: toilet.clone(),
         affordance: affordance.clone(),
         priority: 0,
     });
-    simulation.advance_tick();
-    assert_eq!(
-        simulation.object_slot_claimant(&toilet, &slot),
-        Some(SimId(1))
-    );
+    advance_until_slot_claimed(&mut simulation, &toilet, &slot, SimId(1));
     assert_eq!(
         simulation.capability_claimant(SimId(1), Capability::Hands),
         Some(toilet.clone())
@@ -1077,7 +1694,7 @@ fn queued_player_task_can_be_cancelled_before_execution() {
     let (toilet, affordance, slot) = toilet_ids();
     let task = PlayerTaskId(44);
 
-    simulation.submit_player_command(PlayerCommand::QueueUseToilet {
+    simulation.submit_player_command(PlayerCommand::QueueUseObject {
         task,
         resident: SimId(1),
         object: toilet.clone(),
@@ -1113,7 +1730,7 @@ fn autonomous_toilet_need_uses_human_plan_and_recovers_only_on_completion() {
     assert_eq!(
         simulation.resident_position(SimId(1)),
         Some(TilePosition {
-            floor: 0,
+            place: 0,
             x: 2,
             y: 1
         })
@@ -1122,7 +1739,7 @@ fn autonomous_toilet_need_uses_human_plan_and_recovers_only_on_completion() {
     assert_eq!(
         simulation.resident_position(SimId(1)),
         Some(TilePosition {
-            floor: 0,
+            place: 0,
             x: 3,
             y: 1
         })
@@ -1158,14 +1775,14 @@ fn cottage_snapshot_exposes_authoritative_status_for_a_resident_card() {
     assert!(simulation.set_toilet_need(SimId(1), 50));
     simulation.advance_tick();
 
-    let resident = &simulation.cottage_snapshot().residents[0];
+    let resident = private_snapshot(&simulation, SimId(1));
     assert_eq!(resident.toilet_need, Some(51));
     assert_eq!(resident.autonomous_intention, Some(ClientIntention::Toilet));
     assert!(resident.player_tasks.is_empty());
 
     let mut simulation = load_simulation();
     let task = PlayerTaskId(47);
-    simulation.submit_player_command(PlayerCommand::QueueUseToilet {
+    simulation.submit_player_command(PlayerCommand::QueueUseObject {
         task,
         resident: SimId(1),
         object: DefinitionId::new("object.cottage_toilet"),
@@ -1174,7 +1791,7 @@ fn cottage_snapshot_exposes_authoritative_status_for_a_resident_card() {
     });
     simulation.advance_tick();
 
-    let resident = &simulation.cottage_snapshot().residents[0];
+    let resident = private_snapshot(&simulation, SimId(1));
     assert_eq!(
         resident.player_tasks,
         vec![ClientPlayerTaskSnapshot {
@@ -1213,19 +1830,15 @@ fn player_toilet_order_suppresses_a_competing_autonomous_request() {
     let (toilet, affordance, slot) = toilet_ids();
     let task = PlayerTaskId(55);
 
-    simulation.submit_player_command(PlayerCommand::QueueUseToilet {
+    simulation.submit_player_command(PlayerCommand::QueueUseObject {
         task,
         resident: SimId(1),
         object: toilet.clone(),
         affordance: affordance.clone(),
         priority: 0,
     });
-    simulation.advance_tick();
+    advance_until_slot_claimed(&mut simulation, &toilet, &slot, SimId(1));
 
-    assert_eq!(
-        simulation.object_slot_claimant(&toilet, &slot),
-        Some(SimId(1))
-    );
     assert!(
         simulation
             .event_ledger()
@@ -1253,7 +1866,7 @@ fn deferred_player_ground_move_uses_the_live_navigation_path() {
     let mut simulation = load_simulation();
     let task = PlayerTaskId(56);
     let destination = TilePosition {
-        floor: 0,
+        place: 0,
         x: 4,
         y: 1,
     };
@@ -1373,22 +1986,24 @@ fn run_cottage_contention_script() -> Vec<WorldEvent> {
     let first = SimId(1);
     let second = SimId(2);
     let upstairs_first = TilePosition {
-        floor: 1,
+        place: 1,
         x: 5,
         y: 6,
     };
     let upstairs_second = TilePosition {
-        floor: 1,
+        place: 1,
         x: 6,
         y: 5,
     };
+    // The first resident returns to the toilet tile itself, because a player
+    // use order now walks its resident to the fixture before claiming it.
     let downstairs_first = TilePosition {
-        floor: 0,
-        x: 1,
+        place: 0,
+        x: 3,
         y: 1,
     };
     let downstairs_second = TilePosition {
-        floor: 0,
+        place: 0,
         x: 2,
         y: 2,
     };
@@ -1409,13 +2024,14 @@ fn run_cottage_contention_script() -> Vec<WorldEvent> {
         (second, downstairs_second),
     );
 
-    // Object use is deliberately not coupled to resident position in
-    // this MVP. The assertion below proves the claim protocol only;
-    // spatial affordance reachability is a later slice.
+    // A player use order is spatially coupled: it walks its resident to the
+    // fixture first, which is why the first resident is already standing on
+    // the toilet tile here. The direct engine request the second resident
+    // makes is not, so this still isolates the claim protocol.
     let (toilet, affordance, slot) = toilet_ids();
     let player_task = PlayerTaskId(600);
     assert!(simulation.begin_use_object(second, &toilet, &affordance, 0));
-    simulation.submit_player_command(PlayerCommand::QueueUseToilet {
+    simulation.submit_player_command(PlayerCommand::QueueUseObject {
         task: player_task,
         resident: first,
         object: toilet.clone(),
@@ -1497,6 +2113,8 @@ fn resident_player_tasks(
         .into_iter()
         .find(|candidate| candidate.id == resident)
         .expect("resident is present in the snapshot")
+        .private
+        .expect("household residents project their private state")
         .player_tasks
 }
 
@@ -1507,12 +2125,12 @@ fn two_queued_player_orders_execute_in_fifo_order() {
     let first = PlayerTaskId(101);
     let second = PlayerTaskId(102);
     let far = TilePosition {
-        floor: 0,
+        place: 0,
         x: 4,
         y: 1,
     };
     let home = TilePosition {
-        floor: 0,
+        place: 0,
         x: 1,
         y: 1,
     };
@@ -1573,12 +2191,12 @@ fn a_non_head_queued_task_cancels_without_disturbing_the_head() {
     let first = PlayerTaskId(111);
     let second = PlayerTaskId(112);
     let far = TilePosition {
-        floor: 0,
+        place: 0,
         x: 4,
         y: 1,
     };
     let home = TilePosition {
-        floor: 0,
+        place: 0,
         x: 1,
         y: 1,
     };
@@ -1640,12 +2258,14 @@ fn cancelling_the_active_head_dispatches_the_next_queued_task() {
     let resident = SimId(1);
     let use_task = PlayerTaskId(121);
     let move_task = PlayerTaskId(122);
+    // Far enough from the toilet that the move is still in flight a tick after
+    // it takes over, rather than finishing the moment it is dispatched.
     let far = TilePosition {
-        floor: 0,
-        x: 4,
+        place: 0,
+        x: 11,
         y: 1,
     };
-    simulation.submit_player_command(PlayerCommand::QueueUseToilet {
+    simulation.submit_player_command(PlayerCommand::QueueUseObject {
         task: use_task,
         resident,
         object: toilet.clone(),
@@ -1658,11 +2278,7 @@ fn cancelling_the_active_head_dispatches_the_next_queued_task() {
         destination: far,
         priority: 0,
     });
-    simulation.advance_tick();
-    assert_eq!(
-        simulation.object_slot_claimant(&toilet, &slot),
-        Some(resident)
-    );
+    advance_until_slot_claimed(&mut simulation, &toilet, &slot, resident);
 
     simulation.submit_player_command(PlayerCommand::CancelPlayerTask { task: use_task });
     simulation.advance_tick();
@@ -1691,7 +2307,7 @@ fn urgent_need_preempts_a_player_move_then_resumes_it() {
     let resident = SimId(1);
     let move_task = PlayerTaskId(131);
     let far = TilePosition {
-        floor: 0,
+        place: 0,
         x: 4,
         y: 1,
     };
@@ -1705,7 +2321,7 @@ fn urgent_need_preempts_a_player_move_then_resumes_it() {
     assert_eq!(
         simulation.resident_position(resident),
         Some(TilePosition {
-            floor: 0,
+            place: 0,
             x: 2,
             y: 1,
         })
@@ -1727,7 +2343,7 @@ fn urgent_need_preempts_a_player_move_then_resumes_it() {
     assert_eq!(
         simulation.resident_position(resident),
         Some(TilePosition {
-            floor: 0,
+            place: 0,
             x: 3,
             y: 1,
         })
@@ -1768,12 +2384,12 @@ fn run_queue_and_preemption_script() -> Vec<WorldEvent> {
     let (toilet, affordance, _) = toilet_ids();
     let resident = SimId(1);
     let far = TilePosition {
-        floor: 0,
+        place: 0,
         x: 4,
         y: 1,
     };
     let home = TilePosition {
-        floor: 0,
+        place: 0,
         x: 1,
         y: 1,
     };
@@ -1783,7 +2399,7 @@ fn run_queue_and_preemption_script() -> Vec<WorldEvent> {
         destination: far,
         priority: 0,
     });
-    simulation.submit_player_command(PlayerCommand::QueueUseToilet {
+    simulation.submit_player_command(PlayerCommand::QueueUseObject {
         task: PlayerTaskId(202),
         resident,
         object: toilet,

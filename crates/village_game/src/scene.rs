@@ -1,5 +1,7 @@
 use bevy::prelude::*;
-use village_sim::{CottageSnapshot, DefinitionId, PlayerTaskId, SimId, Simulation};
+use village_sim::{
+    CottageSnapshot, DefinitionId, PlaceDefinition, PlayerTaskId, PortalKind, SimId, Simulation,
+};
 
 use crate::camera::TouchInput;
 use crate::*;
@@ -20,7 +22,7 @@ pub(crate) const CANCEL_SLOTS: usize = 4;
 /// A world sprite that belongs to one cottage storey. UI deliberately never
 /// receives this component.
 #[derive(Component)]
-pub(crate) struct FloorVisual(pub(crate) u8);
+pub(crate) struct PlaceVisual(pub(crate) u8);
 
 #[derive(Component)]
 pub(crate) struct ResidentSelector(pub(crate) SimId);
@@ -34,9 +36,6 @@ pub(crate) struct ClockText;
 
 #[derive(Component)]
 pub(crate) struct OrderFeedbackText;
-
-#[derive(Component)]
-pub(crate) struct UseToiletButton;
 
 /// One of a fixed pool of per-task cancel controls. Its `index` addresses the
 /// selected resident's player task list, head first.
@@ -64,10 +63,31 @@ pub(crate) struct CancelBindings(pub(crate) [Option<CancelBinding>; CANCEL_SLOTS
 #[derive(Component)]
 pub(crate) struct SemanticEventFeedText;
 
+/// The number of interactions the right-click menu can show at once. Authored
+/// fixtures expose one or two; the pool is fixed so the menu never rebuilds
+/// its UI hierarchy mid-frame.
+pub(crate) const CONTEXT_MENU_SLOTS: usize = 4;
+
+#[derive(Component)]
+pub(crate) struct ContextMenuRoot;
+
+#[derive(Component)]
+pub(crate) struct ContextMenuTitle;
+
+#[derive(Component)]
+pub(crate) struct ContextMenuSlot {
+    pub(crate) index: usize,
+}
+
+#[derive(Component)]
+pub(crate) struct ContextMenuSlotText {
+    pub(crate) index: usize,
+}
+
 #[derive(Component)]
 pub(crate) enum CameraControlButton {
     Follow,
-    Floor(u8),
+    Place(u8),
 }
 
 #[derive(Component)]
@@ -121,16 +141,18 @@ pub(crate) fn setup_cottage(
     });
     commands.insert_resource(SemanticEventFeed::default());
     commands.insert_resource(CancelBindings::default());
+    commands.insert_resource(ContextMenu::default());
+    commands.insert_resource(OmniscientMode::default());
     commands.insert_resource(UiAudioVariation(client_audio_seed()));
     // The authored cottage occupies positive tile coordinates. Centre the
-    // initial ground-floor view on its bounds rather than the empty world
+    // initial ground-place view on its bounds rather than the empty world
     // origin, which otherwise exposes only Bevy's clear colour.
     let starting_centre = snapshot
         .residents
         .iter()
         .map(|resident| {
             tile_to_world(resident.position.x, resident.position.y)
-                + floor_offset(resident.position.floor)
+                + place_offset(resident.position.place)
         })
         .reduce(|total, position| total + position)
         .map_or(Vec2::ZERO, |total| total / snapshot.residents.len() as f32);
@@ -147,7 +169,7 @@ pub(crate) fn setup_cottage(
         Transform::from_xyz(0.0, 0.0, 3.0),
         Visibility::Hidden,
         SelectedResidentMarker,
-        FloorVisual(0),
+        PlaceVisual(0),
     ));
     let house = asset_server.load("client/tiles/house_tiles.png");
     let house_layout = layouts.add(TextureAtlasLayout::from_grid(
@@ -157,32 +179,23 @@ pub(crate) fn setup_cottage(
         None,
         None,
     ));
-    spawn_floor(
-        &mut commands,
-        &snapshot,
-        0,
-        Vec2::ZERO,
-        house.clone(),
-        house_layout.clone(),
-    );
-    spawn_floor(
-        &mut commands,
-        &snapshot,
-        1,
-        Vec2::new(0.0, 28.0 * TILE_PIXELS),
-        house,
-        house_layout,
-    );
+    // Every authored place is drawn, so adding one to content is enough to
+    // make it appear. Only the focused place is visible at a time.
+    for definition in &snapshot.places {
+        spawn_place(
+            &mut commands,
+            definition,
+            place_offset(definition.place),
+            house.clone(),
+            house_layout.clone(),
+        );
+    }
+    spawn_portal_markers(&mut commands, &snapshot);
 
     let character = asset_server.load("client/characters/global.png");
     for (index, resident) in snapshot.residents.iter().enumerate() {
-        let floor_offset = if resident.position.floor == 0 {
-            0.0
-        } else {
-            28.0 * TILE_PIXELS
-        };
-        let position =
-            tile_to_world(resident.position.x, resident.position.y) + Vec2::new(0.0, floor_offset);
+        let position = tile_to_world(resident.position.x, resident.position.y)
+            + place_offset(resident.position.place);
         // These are hue *rotations*, rather than colour tints. The CPU bake
         // below leaves each pixel's value and alpha intact, so the source
         // clothing's folds and highlights remain visible.
@@ -207,7 +220,7 @@ pub(crate) fn setup_cottage(
             Name::new(resident.display_name.clone()),
             ResidentVisual { id: resident.id },
             WalkFrames { first_index: 0 },
-            FloorVisual(resident.position.floor),
+            PlaceVisual(resident.position.place),
         ));
         // The clothing is a separate transparent atlas row. It gets a private
         // hue-rotated image at runtime; the body sprite always keeps the
@@ -229,7 +242,7 @@ pub(crate) fn setup_cottage(
             ClothingHue {
                 degrees: clothing_hue,
             },
-            FloorVisual(resident.position.floor),
+            PlaceVisual(resident.position.place),
         ));
     }
 
@@ -242,8 +255,12 @@ pub(crate) fn setup_cottage(
         None,
     ));
     for object in &snapshot.objects {
+        // People are interaction targets too, but they are drawn as people.
+        if object.object_type == DefinitionId::new(village_sim::PERSON_OBJECT_TYPE) {
+            continue;
+        }
         let position = tile_to_world(object.position.x, object.position.y)
-            + floor_offset(object.position.floor);
+            + place_offset(object.position.place);
         commands.spawn((
             Sprite::from_atlas_image(
                 furniture.clone(),
@@ -255,11 +272,12 @@ pub(crate) fn setup_cottage(
             Transform::from_xyz(position.x, position.y, 2.0)
                 .with_scale(Vec3::splat(ACTOR_AND_FURNITURE_SCALE)),
             Name::new(object.id.0.clone()),
-            FloorVisual(object.position.floor),
+            PlaceVisual(object.position.place),
         ));
     }
 
     spawn_status_card(&mut commands, &asset_server, &snapshot);
+    spawn_context_menu(&mut commands, &asset_server);
 
     let font = asset_server.load("client/ui/kenney_future_narrow.ttf");
     commands
@@ -285,12 +303,21 @@ pub(crate) fn setup_cottage(
         ));
 }
 
-/// Maps an authored object type to a placeholder furniture atlas cell. Cell
-/// 144 is the toilet; the King's Head bar uses a distinct cell until finished
-/// art arrives, so it never masquerades as another fixture.
+/// Maps an authored object type to a placeholder furniture atlas cell. Every
+/// authored type names its own cell until finished art arrives, so no fixture
+/// masquerades as another — Mr Pargeter's seat in particular must not be drawn
+/// as a second lavatory.
 pub(crate) fn furniture_atlas_index(object_type: &DefinitionId) -> usize {
     match object_type.0.as_str() {
         "object_type.bar" => 108,
+        "object_type.seat" => 96,
+        "object_type.sink" => 132,
+        "object_type.stove" => 120,
+        "object_type.table" => 84,
+        "object_type.sofa" => 72,
+        "object_type.hearth" => 60,
+        "object_type.bed" => 48,
+        "object_type.wardrobe" => 36,
         _ => 144,
     }
 }
@@ -328,7 +355,9 @@ pub(crate) fn spawn_status_card(
                 TextColor(Color::WHITE),
                 StatusCardText,
             ));
-            for resident in &snapshot.residents {
+            // The card inspects the player's household. Other villagers are
+            // dealt with in the world, not from a roster.
+            for resident in snapshot.residents.iter().filter(|r| r.household) {
                 card.spawn((
                     Button,
                     Node {
@@ -351,26 +380,18 @@ pub(crate) fn spawn_status_card(
                     TextColor(Color::srgb(0.04, 0.08, 0.12)),
                 ));
             }
+            // Fixtures are click targets rather than one hard-coded action, so
+            // the card explains the verb instead of naming a single object.
             card.spawn((
-                Button,
-                Node {
-                    width: Val::Percent(100.0),
-                    height: Val::Px(38.0),
-                    justify_content: JustifyContent::Center,
-                    align_items: AlignItems::Center,
-                    ..default()
-                },
-                ImageNode::new(button.clone()),
-                UseToiletButton,
-            ))
-            .with_child((
-                Text::new("Use toilet"),
+                Text::new(
+                    "Left-click a newcomer to select them.\nRight-click someone or something to interact.\nRight-click the ground to move there.",
+                ),
                 TextFont {
                     font: font.clone(),
-                    font_size: 18.0,
+                    font_size: 14.0,
                     ..default()
                 },
-                TextColor(Color::srgb(0.04, 0.08, 0.12)),
+                TextColor(Color::srgb(0.62, 0.72, 0.84)),
             ));
             card.spawn((
                 Text::new(""),
@@ -442,7 +463,10 @@ pub(crate) fn spawn_status_card(
                 TextColor(Color::srgb(0.04, 0.08, 0.12)),
                 FollowButtonText,
             ));
-            for (floor, label) in [(0, "Ground floor"), (1, "Upstairs")] {
+            // One button per authored place, labelled from content. The
+            // King's Head is a place beside the cottage, so it must not be
+            // presented as a storey above it.
+            for definition in &snapshot.places {
                 card.spawn((
                     Button,
                     Node {
@@ -453,10 +477,10 @@ pub(crate) fn spawn_status_card(
                         ..default()
                     },
                     ImageNode::new(button.clone()),
-                    CameraControlButton::Floor(floor),
+                    CameraControlButton::Place(definition.place),
                 ))
                 .with_child((
-                    Text::new(label),
+                    Text::new(definition.display_name.clone()),
                     TextFont {
                         font: font.clone(),
                         font_size: 15.0,
@@ -468,37 +492,104 @@ pub(crate) fn spawn_status_card(
         });
 }
 
-pub(crate) fn floor_offset(floor: u8) -> Vec2 {
-    Vec2::new(0.0, f32::from(floor) * 28.0 * TILE_PIXELS)
+/// Builds the right-click interaction menu once, hidden. It is positioned and
+/// relabelled from the `ContextMenu` resource rather than respawned.
+pub(crate) fn spawn_context_menu(commands: &mut Commands, asset_server: &AssetServer) {
+    let font = asset_server.load("client/ui/kenney_future_narrow.ttf");
+    let button = asset_server.load("client/ui/button.png");
+    commands
+        .spawn((
+            Node {
+                position_type: PositionType::Absolute,
+                left: Val::Px(0.0),
+                top: Val::Px(0.0),
+                width: Val::Px(210.0),
+                flex_direction: FlexDirection::Column,
+                padding: UiRect::all(Val::Px(6.0)),
+                row_gap: Val::Px(4.0),
+                ..default()
+            },
+            BackgroundColor(Color::srgba(0.06, 0.09, 0.16, 0.94)),
+            Visibility::Hidden,
+            ContextMenuRoot,
+        ))
+        .with_children(|menu| {
+            menu.spawn((
+                Text::new(""),
+                TextFont {
+                    font: font.clone(),
+                    font_size: 15.0,
+                    ..default()
+                },
+                TextColor(Color::srgb(0.78, 0.9, 1.0)),
+                ContextMenuTitle,
+            ));
+            for index in 0..CONTEXT_MENU_SLOTS {
+                menu.spawn((
+                    Button,
+                    Node {
+                        width: Val::Percent(100.0),
+                        height: Val::Px(30.0),
+                        justify_content: JustifyContent::Center,
+                        align_items: AlignItems::Center,
+                        ..default()
+                    },
+                    ImageNode::new(button.clone()),
+                    Visibility::Hidden,
+                    ContextMenuSlot { index },
+                ))
+                .with_child((
+                    Text::new(""),
+                    TextFont {
+                        font: font.clone(),
+                        font_size: 14.0,
+                        ..default()
+                    },
+                    TextColor(Color::srgb(0.04, 0.08, 0.12)),
+                    ContextMenuSlotText { index },
+                ));
+            }
+        });
 }
 
-pub(crate) fn spawn_floor(
+pub(crate) fn place_offset(place: u8) -> Vec2 {
+    Vec2::new(0.0, f32::from(place) * 28.0 * TILE_PIXELS)
+}
+
+/// Walls are drawn as flat colour rather than an atlas cell, so a wall is
+/// unmistakably solid whatever the placeholder tileset happens to contain.
+const WALL_COLOUR: Color = Color::srgb(0.16, 0.14, 0.13);
+const STAIR_COLOUR: Color = Color::srgb(0.85, 0.72, 0.35);
+const DOOR_COLOUR: Color = Color::srgb(0.55, 0.35, 0.18);
+
+pub(crate) fn spawn_place(
     commands: &mut Commands,
-    snapshot: &CottageSnapshot,
-    floor: u8,
+    definition: &PlaceDefinition,
     offset: Vec2,
     house: Handle<Image>,
     layout: Handle<TextureAtlasLayout>,
 ) {
-    let Some(definition) = snapshot
-        .floors
-        .iter()
-        .find(|candidate| candidate.floor == floor)
-    else {
-        return;
-    };
+    let place = definition.place;
     let size = Vec2::new(
-        definition.width as f32 * TILE_PIXELS,
-        definition.height as f32 * TILE_PIXELS,
+        definition.width() as f32 * TILE_PIXELS,
+        definition.height() as f32 * TILE_PIXELS,
     );
     commands.spawn((
         Sprite::from_color(Color::srgb(0.18, 0.22, 0.26), size),
         Transform::from_xyz(offset.x + size.x / 2.0, offset.y + size.y / 2.0, -1.0),
-        FloorVisual(floor),
+        PlaceVisual(place),
     ));
-    for y in 0..definition.height {
-        for x in 0..definition.width {
+    for y in 0..definition.height() {
+        for x in 0..definition.width() {
             let position = tile_to_world(x, y) + offset;
+            if definition.is_wall(x, y) {
+                commands.spawn((
+                    Sprite::from_color(WALL_COLOUR, Vec2::splat(TILE_PIXELS)),
+                    Transform::from_xyz(position.x, position.y, 0.5),
+                    PlaceVisual(place),
+                ));
+                continue;
+            }
             commands.spawn((
                 Sprite::from_atlas_image(
                     house.clone(),
@@ -508,7 +599,28 @@ pub(crate) fn spawn_floor(
                     },
                 ),
                 Transform::from_xyz(position.x, position.y, 0.0),
-                FloorVisual(floor),
+                PlaceVisual(place),
+            ));
+        }
+    }
+}
+
+/// Marks both ends of every threshold, so a stair and a door are visible where
+/// they actually are instead of being invisible tiles the player must find by
+/// walking into them.
+pub(crate) fn spawn_portal_markers(commands: &mut Commands, snapshot: &CottageSnapshot) {
+    for portal in &snapshot.portals {
+        let colour = match portal.kind {
+            PortalKind::Stairs => STAIR_COLOUR,
+            PortalKind::Door => DOOR_COLOUR,
+        };
+        for endpoint in [portal.from, portal.to] {
+            let position = tile_to_world(endpoint.x, endpoint.y) + place_offset(endpoint.place);
+            commands.spawn((
+                Sprite::from_color(colour, Vec2::splat(TILE_PIXELS - 6.0)),
+                Transform::from_xyz(position.x, position.y, 0.75),
+                Name::new(portal.id.0.clone()),
+                PlaceVisual(endpoint.place),
             ));
         }
     }

@@ -40,6 +40,8 @@ fn main() {
             (
                 (
                     bake_clothing_hues,
+                    toggle_omniscient_mode,
+                    save_and_load,
                     advance_simulation,
                     interpolate_residents,
                     animate_walking,
@@ -47,16 +49,19 @@ fn main() {
                     select_resident_from_card,
                     queue_selected_go_to,
                     touch_select_and_move,
-                    submit_selected_toilet_order,
+                    activate_context_menu_action,
+                    dismiss_context_menu,
                     submit_selected_task_cancellation,
                 )
                     .chain(),
                 (
                     update_camera_controls,
                     update_camera_control_labels,
+                    recentre_camera_on_place_change,
                     pan_and_zoom_camera,
                     touch_pan_and_zoom,
                     follow_selected_resident,
+                    constrain_camera_to_focused_place,
                     update_resident_floor_layers,
                     update_selected_resident_marker,
                     apply_floor_focus,
@@ -71,6 +76,7 @@ fn main() {
                     update_cancel_slots,
                     update_semantic_event_feed,
                     update_semantic_event_feed_text,
+                    update_context_menu_ui,
                 )
                     .chain(),
             )

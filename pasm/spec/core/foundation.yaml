@@ -38,7 +38,7 @@ entities:
       references: [world-events]
     implementation:
       status: declared
-      paths: [crates/village_sim/src/lib.rs]
+      paths: [crates/village_sim/src/sim.rs, crates/village_sim/src/time.rs]
 
   - component: world-events
     core:
@@ -49,7 +49,7 @@ entities:
       references: [social-consequences, simulation-persistence]
     implementation:
       status: declared
-      paths: [crates/village_sim/src/lib.rs]
+      paths: [crates/village_sim/src/events.rs, crates/village_sim/src/sim.rs]
 
   - component: world-time
     core:
@@ -60,7 +60,7 @@ entities:
       references: [tick-driver, in-world-day-clock, village-client]
     implementation:
       status: declared
-      paths: [crates/village_sim/src/lib.rs, crates/village_game/src/main.rs, assets/content/scenarios/cottage_arrival.ron]
+      paths: [crates/village_sim/src/time.rs, crates/village_sim/src/sim.rs, crates/village_game/src/ui.rs]
 
   - component: agent-autonomy
     core:
@@ -95,7 +95,7 @@ entities:
       references: [smart-objects, tile-navigation]
     implementation:
       status: declared
-      paths: [crates/village_sim/src/lib.rs, assets/content/objects/cottage.ron]
+      paths: [crates/village_sim/src/sim.rs, crates/village_sim/src/world.rs, assets/content/objects/cottage.ron]
 
   - component: smart-objects
     core:
@@ -106,7 +106,7 @@ entities:
       references: [content-registry, capability-arbitration]
     implementation:
       status: declared
-      paths: [crates/village_sim/src/lib.rs, assets/content/objects/cottage.ron, assets/content/scenarios/cottage_arrival.ron]
+      paths: [crates/village_sim/src/content.rs, crates/village_sim/src/sim.rs, assets/content/objects/cottage.ron]
 
   - component: tile-navigation
     core:
@@ -114,10 +114,43 @@ entities:
       confidence: confirmed
       title: Layered Tile Navigation
       summary: The Cottage fixture now provides A* GoTo paths over layered square tiles, one-person live occupancy, and a paired occupiable stair portal. Paths do not reserve future tiles; dynamic rerouting and doors remain later work.
-      references: [capability-arbitration, cottage-arrival-scenario]
+      references: [capability-arbitration, cottage-arrival-scenario, named-places]
     implementation:
       status: declared
-      paths: [crates/village_sim/src/lib.rs, assets/content/maps/cottage.ron]
+      paths: [crates/village_sim/src/sim.rs, crates/village_sim/src/content.rs, assets/content/maps/cottage.ron]
+
+  - component: named-places
+    core:
+      status: implemented
+      confidence: confirmed
+      title: Named Map Places
+      summary: Each surface of the authored map is a named place — the cottage ground floor, the cottage upstairs, the King's Head — rather than an anonymous storey index. The map asset names every surface, so the simulation asks whether a resident is in a place instead of testing raw coordinates, and the client presents and switches places from content rather than from two hard-coded floors. A place is a rendering and containment surface only; it grants no behaviour of its own.
+      references: [tile-navigation, content-registry, village-client]
+    implementation:
+      status: declared
+      paths: [crates/village_sim/src/content.rs, assets/content/maps/cottage.ron, crates/village_game/src/scene.rs]
+
+  - component: doors-and-thresholds
+    core:
+      status: implemented
+      confidence: confirmed
+      title: Doors as Occupiable Thresholds
+      summary: A door is an authored portal between two places, arbitrated exactly as the stairs already are, so walls become genuine barriers and every place is entered through a threshold the player can see. The cottage front door and the King's Head door are the first two. A threshold is also an interaction target, offering the crossing named for the end it was asked from — up or down a stair, in or out of a door. Those names are authored per end, because a place index carries no ordering from which up or out could be derived. Opening state, locking, knocking etiquette, and door-blocking remain later work.
+      references: [tile-navigation, named-places, capability-arbitration]
+    implementation:
+      status: declared
+      paths: [crates/village_sim/src/content.rs, assets/content/maps/cottage.ron, crates/village_game/src/scene.rs]
+
+  - component: person-interaction
+    core:
+      status: implemented
+      confidence: confirmed
+      title: Persons Expose Interaction Affordances
+      summary: "A person is an interaction target on the same terms as a placed smart object: they carry authored slots and affordances resolved through the existing claim, capability, and priority arbitration, so no second interaction path exists. Talking is the first such affordance and applies to every resident, household or not, rather than being special-cased to one scripted neighbour. Conversation content, topics, and refusal remain later work."
+      references: [smart-objects, capability-arbitration, agent-autonomy]
+    implementation:
+      status: declared
+      paths: [crates/village_sim/src/sim.rs, crates/village_sim/src/content.rs, assets/content/people/newcomers.ron]
 
   - component: social-consequences
     core:
@@ -144,26 +177,29 @@ entities:
       references: [cottage-arrival-scenario]
     implementation:
       status: declared
-      paths: [crates/village_sim/src/lib.rs, assets/content/scenarios/cottage_arrival.ron, assets/content/people/newcomers.ron, assets/content/objects/cottage.ron]
+      paths: [crates/village_sim/src/content.rs, assets/content/scenarios/cottage_arrival.ron, assets/content/people/newcomers.ron, assets/content/objects/cottage.ron]
 
   - component: player-command-boundary
     core:
       status: implemented
       confidence: confirmed
       title: Player Command Boundary
-      summary: The simulation ingests typed QueueGoTo, QueueUseToilet, and CancelPlayerTask commands on the next tick. Each resident holds an ordered player task queue; only its head dispatches into the execution engine, later orders wait, and every listed task is individually cancellable by its stable caller ID. Stable IDs receive deferred accepted or rejected receipts; cancellation at the next atomic safe boundary releases any live object slot and hands capability, then emits TaskCancelled or GoToCancelled instead of completion. An urgent need preempts the queue head under the priority bands, pausing rather than cancelling it. Ordinary AI plan routing beyond the toilet need remains later work.
-      references: [agent-autonomy, village-client, action-priority-bands]
+      summary: "The simulation ingests typed QueueGoTo, QueueUseObject, and CancelPlayerTask commands on the next tick. QueueUseObject names any authored object and affordance, so every placed fixture and every interactable person is orderable through one command rather than through a toilet-shaped special case. Such an order is navigate-then-use: the resident walks to the fixture's tile, keeping the order at their queue head, and claims its slot only on arrival. Each resident holds an ordered player task queue; only its head dispatches into the execution engine, later orders wait, and every listed task is individually cancellable by its stable caller ID. Stable IDs receive deferred accepted or rejected receipts; cancellation at the next atomic safe boundary releases any live object slot and hands capability, then emits TaskCancelled or GoToCancelled instead of completion. An urgent need preempts the queue head under the priority bands, pausing rather than cancelling it. Ordinary AI plan routing beyond the toilet need remains later work."
+      references: [agent-autonomy, village-client, action-priority-bands, person-interaction]
     implementation:
       status: declared
-      paths: [crates/village_sim/src/lib.rs]
+      paths: [crates/village_sim/src/command.rs, crates/village_sim/src/sim.rs]
 
   - component: simulation-persistence
     core:
-      status: proposed
+      status: implemented
       confidence: confirmed
       title: Simulation Persistence
-      summary: Versioned world snapshots are paired with an append-only event ledger and explicit schema migrations.
-      references: [world-events, agent-autonomy]
+      summary: Versioned world snapshots are paired with an append-only event ledger and explicit schema migrations, carried in a vellum-save Progress record. The snapshot holds runtime state only and names the authored content it was played against by digest, so content and history stay separable.
+      references: [world-events, agent-autonomy, active-plan-save-load]
+    implementation:
+      status: declared
+      paths: [crates/village_sim/src/save.rs, crates/village_game/src/driver.rs]
 
   - component: pixel-art-presentation
     core:
@@ -180,6 +216,9 @@ entities:
       title: Cottage Arrival Scenario
       summary: "Two newcomers in a hand-authored two-storey cottage now provide the first headless fixture: both can traverse the paired stairs, and the fixture supplies the initial data-defined toilet interaction. Its later playable opening remains post-MVP work."
       references: [tile-navigation, smart-objects, agent-autonomy]
+    implementation:
+      status: declared
+      paths: [assets/content/scenarios/cottage_arrival.ron, crates/village_sim/src/sim.rs]
 
   - component: setting-direction
     core:
@@ -197,4 +236,4 @@ entities:
       references: [village-simulation, cottage-arrival-scenario]
     implementation:
       status: declared
-      paths: [crates/village_sim/src/lib.rs]
+      paths: [crates/village_sim/src/tests.rs]

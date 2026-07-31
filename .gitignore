@@ -32,3 +32,6 @@ raw
 
 # Trunk build output — CI builds it
 dist/
+
+# Local save slots written by the native client.
+/saves/

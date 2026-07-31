@@ -15,8 +15,35 @@ pub struct Simulation {
     pub(crate) start_minute_of_day: u32,
     pub(crate) invitations: Vec<InvitationDefinition>,
     pub(crate) fired_invitations: BTreeSet<usize>,
+    /// Invitations whose host has already been sent to the door. They are not
+    /// delivered until someone speaks to that host.
+    pub(crate) calling_neighbours: BTreeSet<usize>,
     pub(crate) commitments: BTreeMap<SimId, QuizCommitment>,
-    pub(crate) perceptions: BTreeMap<SimId, ClientPerception>,
+    /// Residents who are not the player's household. They act on their own
+    /// account and take no orders.
+    pub(crate) outsiders: BTreeSet<SimId>,
+    /// The object id each interactable person is registered under.
+    pub(crate) person_interactables: BTreeMap<SimId, DefinitionId>,
+    /// What each resident is presently caught up in. Entries expire; the
+    /// durable record of the same event is a memory.
+    pub(crate) moments: BTreeMap<SimId, Moment>,
+    /// Authored temperament per resident, which weights how fast they forget.
+    pub(crate) traits: BTreeMap<SimId, Vec<PersonTrait>>,
+    /// What each resident has come to think of another, keyed by
+    /// (believer, subject, topic). Directional like the ledger it reads.
+    pub(crate) beliefs: BTreeMap<(SimId, SimId, BeliefTopic), Belief>,
+    /// Each resident's episodic memories, newest last. Memories lapse when
+    /// their salience runs out.
+    pub(crate) memories: BTreeMap<SimId, Vec<Memory>>,
+    /// What one resident holds about another, directionally: the key is
+    /// (observer, subject), so the two directions are independent.
+    pub(crate) relationships: BTreeMap<(SimId, SimId), BTreeMap<RelationshipDimension, i16>>,
+    pub(crate) social_outcomes: SocialOutcomesAsset,
+    /// The people this scenario defines, kept so a restored village can spawn
+    /// its saved roster without re-reading content.
+    pub(crate) definitions: BTreeMap<DefinitionId, PersonDefinition>,
+    /// A fingerprint of the authored content this village is running against.
+    pub(crate) content_digest: u64,
     pub(crate) household_knowledge: BTreeSet<HouseholdKnowledge>,
     pub(crate) next_sim_id: u64,
     pub(crate) residents: BTreeMap<SimId, Entity>,
@@ -41,6 +68,48 @@ pub struct Simulation {
     pub(crate) event_ledger: Vec<WorldEvent>,
 }
 
+/// How much further off somebody stands at an event from a person they
+/// disapprove of. Far enough to read as deliberate, close enough that they are
+/// still plainly at the same gathering.
+pub(crate) const KEEPING_DISTANCE_TILES: i32 = 4;
+
+/// Whether a label is applied, given how confident somebody is and whether
+/// they held it a moment ago. Two thresholds rather than one: crossing up
+/// applies it, and only falling past the lower one removes it, so an opinion
+/// resting at the boundary does not flicker on and off.
+pub(crate) fn label_applies(confidence: u8, held: bool, belief: &BeliefDefinition) -> bool {
+    if held {
+        confidence > belief.exit_at
+    } else {
+        confidence >= belief.enter_at
+    }
+}
+
+/// Scales an authored decay rate by a resident's traits, in integer arithmetic
+/// throughout. A trait that slows forgetting must never round a rate down to
+/// nothing, or the memory would never lapse at all, so the result is at least
+/// one while the authored rate is non-zero.
+pub(crate) fn weighted_decay(authored: u8, traits: &[PersonTrait]) -> u8 {
+    if authored == 0 {
+        return 0;
+    }
+    let (mut numerator, mut denominator) = (u32::from(authored), 1_u32);
+    for weight in traits {
+        let (trait_numerator, trait_denominator) = weight.decay_weight();
+        numerator *= trait_numerator;
+        denominator *= trait_denominator;
+    }
+    (numerator / denominator).clamp(1, u32::from(u8::MAX)) as u8
+}
+
+/// Whether a tile is inside one of the map's places and not walled off. It is
+/// a free function so content validation can reach it before a `Simulation`
+/// exists.
+pub(crate) fn map_tile_is_walkable(map: &MapAsset, position: TilePosition) -> bool {
+    map.place(position.place)
+        .is_some_and(|place| !place.is_wall(position.x, position.y))
+}
+
 /// The small, immutable read model consumed by the Cottage client.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct CottageSnapshot {
@@ -49,18 +118,36 @@ pub struct CottageSnapshot {
     /// Whether the household has learned the corner-seat custom. This is the
     /// visible knowledge result of the witnessed pub moment.
     pub household_knows_pargeter_custom: bool,
-    pub floors: Vec<FloorDefinition>,
+    pub places: Vec<PlaceDefinition>,
+    /// The thresholds between places, so the client can draw a stair where a
+    /// stair is and a door where a door is rather than leaving the player to
+    /// guess where a place connects.
+    pub portals: Vec<PortalDefinition>,
     pub objects: Vec<SmartObjectDefinition>,
     pub residents: Vec<ClientResidentSnapshot>,
 }
 
-/// A resident's presentation-safe state. ECS entity IDs remain private.
+/// A resident as the player may see them. ECS entity IDs remain private, and
+/// so does everything in `private` unless this is one of the household.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ClientResidentSnapshot {
     pub id: SimId,
     pub definition_id: DefinitionId,
     pub display_name: String,
     pub position: TilePosition,
+    /// Whether this resident is one of the player's household. Outsiders take
+    /// no orders; the player interacts with them instead.
+    pub household: bool,
+    /// What the player knows of this person's inner life. `Some` for the
+    /// household, and for everyone under the developer projection. It is
+    /// absent rather than blanked for anyone else, so there is no private
+    /// field here to read carelessly.
+    pub private: Option<HouseholdPrivateSnapshot>,
+}
+
+/// The half of a resident only their own household can see.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct HouseholdPrivateSnapshot {
     /// The current authoritative scalar need, when the resident owns one.
     pub toilet_need: Option<u8>,
     /// The autonomous intention currently selected by the simulation.
@@ -73,6 +160,35 @@ pub struct ClientResidentSnapshot {
     /// Whether the resident holds an accepted, not-yet-fulfilled commitment to
     /// attend the pub quiz.
     pub attending_quiz: bool,
+    /// What this resident still remembers, sharpest first, and what they hold
+    /// about the people those memories are about.
+    pub memories: Vec<ClientMemorySnapshot>,
+    /// The opinions this resident has settled into about other people.
+    pub labels: Vec<ClientLabelSnapshot>,
+}
+
+/// A label one resident currently applies to another, with how firmly it is
+/// held and which way it is moving.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ClientLabelSnapshot {
+    /// The display name of the person the label is about.
+    pub about: String,
+    pub topic: BeliefTopic,
+    pub confidence: u8,
+    pub trend: BeliefTrend,
+    /// How many incidents it rests on.
+    pub evidence: usize,
+}
+
+/// One remembered moment, with the standing it left behind.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ClientMemorySnapshot {
+    pub perception: ClientPerception,
+    /// The display name of the person the memory is about.
+    pub about: String,
+    pub salience: u8,
+    /// The relationship the rememberer now holds about them, strongest first.
+    pub standing: Vec<(RelationshipDimension, i16)>,
 }
 
 /// Presentation-safe names for the narrow set of autonomous intentions.
@@ -98,6 +214,10 @@ pub enum ClientPlayerTaskState {
 impl Simulation {
     /// Creates a simulation from validated scenario content.
     pub fn from_content(content: ScenarioContent) -> Result<Self, ContentError> {
+        // Fingerprint the authored assets before any of them are moved out of
+        // `content`, so a save can later refuse to load against a different
+        // village.
+        let content_digest = content_digest(&content);
         let definitions = content
             .people
             .people
@@ -111,6 +231,7 @@ impl Simulation {
                 actual: content.map.id,
             });
         }
+        content.map.validate()?;
 
         let objects = content
             .objects
@@ -119,8 +240,16 @@ impl Simulation {
             .map(|object| (object.id.clone(), object))
             .collect::<BTreeMap<_, _>>();
         for object_id in &content.scenario.objects {
-            if !objects.contains_key(object_id) {
+            let Some(object) = objects.get(object_id) else {
                 return Err(ContentError::MissingObject(object_id.clone()));
+            };
+            // A resident stands on the tile of the fixture they are using, so a
+            // fixture authored inside a wall would be permanently unreachable.
+            if !map_tile_is_walkable(&content.map, object.position) {
+                return Err(ContentError::ObjectInsideAWall {
+                    object: object_id.clone(),
+                    position: object.position,
+                });
             }
         }
 
@@ -142,8 +271,18 @@ impl Simulation {
             start_minute_of_day: content.scenario.start_time_of_day.minute_of_day(),
             invitations: content.scenario.invitations,
             fired_invitations: BTreeSet::new(),
+            calling_neighbours: BTreeSet::new(),
             commitments: BTreeMap::new(),
-            perceptions: BTreeMap::new(),
+            outsiders: BTreeSet::new(),
+            person_interactables: BTreeMap::new(),
+            moments: BTreeMap::new(),
+            traits: BTreeMap::new(),
+            beliefs: BTreeMap::new(),
+            memories: BTreeMap::new(),
+            relationships: BTreeMap::new(),
+            social_outcomes: content.social_outcomes,
+            definitions,
+            content_digest,
             household_knowledge: BTreeSet::new(),
             next_sim_id: 1,
             residents: BTreeMap::new(),
@@ -169,9 +308,12 @@ impl Simulation {
         };
 
         for definition_id in content.scenario.people {
-            let person = definitions
+            let person = simulation
+                .definitions
                 .get(&definition_id)
+                .cloned()
                 .ok_or_else(|| ContentError::MissingPerson(definition_id.clone()))?;
+            let person = &person;
             let placement = content
                 .scenario
                 .placements
@@ -237,7 +379,44 @@ impl Simulation {
             .id();
         self.residents.insert(sim_id, entity);
         self.occupancy.insert(position, sim_id);
+        if !person.traits.is_empty() {
+            self.traits.insert(sim_id, person.traits.clone());
+        }
+        if !person.household {
+            self.outsiders.insert(sim_id);
+        }
+        // An interactable person is registered as an ordinary object keyed by
+        // their own definition id, so talking to them contends for a slot on
+        // exactly the terms using a fixture does. Their tile is kept in step
+        // by `sync_person_interactables` as they move.
+        if !person.affordances.is_empty() {
+            self.person_interactables.insert(sim_id, person.id.clone());
+            self.objects.insert(
+                person.id.clone(),
+                SmartObjectDefinition {
+                    id: person.id.clone(),
+                    display_name: person.display_name.clone(),
+                    object_type: DefinitionId::new(PERSON_OBJECT_TYPE),
+                    position,
+                    slots: person.slots.clone(),
+                    affordances: person.affordances.clone(),
+                },
+            );
+        }
         sim_id
+    }
+
+    /// Moves each interactable person's object entry to wherever they now are,
+    /// so an order to talk to someone targets the tile they are standing on.
+    pub(crate) fn sync_person_interactables(&mut self) {
+        for (resident, definition) in self.person_interactables.clone() {
+            let Some(position) = self.resident_position(resident) else {
+                continue;
+            };
+            if let Some(object) = self.objects.get_mut(&definition) {
+                object.position = position;
+            }
+        }
     }
 
     #[must_use]
@@ -298,9 +477,23 @@ impl Simulation {
         })
     }
 
-    /// Projects only authored, presentation-safe Cottage data for a client.
+    /// Projects what the player may know: the household in full, and everyone
+    /// else by name, place, and what the household witnessed of them.
     #[must_use]
     pub fn cottage_snapshot(&self) -> CottageSnapshot {
+        self.project(false)
+    }
+
+    /// The same projection with every resident's private state filled in, for
+    /// a developer view. It is a separate method rather than a flag on
+    /// `cottage_snapshot` so the ordinary path has no branch that could be
+    /// taken wrongly.
+    #[must_use]
+    pub fn developer_snapshot(&self) -> CottageSnapshot {
+        self.project(true)
+    }
+
+    fn project(&self, omniscient: bool) -> CottageSnapshot {
         let residents = self
             .residents
             .iter()
@@ -314,19 +507,24 @@ impl Simulation {
                     .get::<Position>(*entity)
                     .expect("resident always has a position")
                     .0;
-                let player_tasks = self.client_player_tasks(*id);
+                let household = !self.outsiders.contains(id);
                 ClientResidentSnapshot {
                     id: *id,
                     definition_id: resident.definition_id.clone(),
                     display_name: resident.display_name.clone(),
                     position,
-                    toilet_need: self.toilet_need(*id),
-                    autonomous_intention: self
-                        .has_autonomous_toilet_intention(*id)
-                        .then_some(ClientIntention::Toilet),
-                    player_tasks,
-                    recent_perception: self.perceptions.get(id).copied(),
-                    attending_quiz: self.commitments.contains_key(id),
+                    household,
+                    private: (household || omniscient).then(|| HouseholdPrivateSnapshot {
+                        toilet_need: self.toilet_need(*id),
+                        autonomous_intention: self
+                            .has_autonomous_toilet_intention(*id)
+                            .then_some(ClientIntention::Toilet),
+                        player_tasks: self.client_player_tasks(*id),
+                        recent_perception: self.moments.get(id).map(|moment| moment.perception),
+                        attending_quiz: self.commitments.contains_key(id),
+                        memories: self.client_memories(*id),
+                        labels: self.client_labels(*id),
+                    }),
                 }
             })
             .collect();
@@ -336,10 +534,76 @@ impl Simulation {
             household_knows_pargeter_custom: self
                 .household_knowledge
                 .contains(&HouseholdKnowledge::PargeterSeatCustom),
-            floors: self.map.floors.clone(),
+            places: self.map.places.clone(),
+            portals: self.map.portals.clone(),
             objects: self.objects.values().cloned().collect(),
             residents,
         }
+    }
+
+    /// Projects a resident's living memories and the standing each one left,
+    /// sharpest first.
+    fn client_memories(&self, resident: SimId) -> Vec<ClientMemorySnapshot> {
+        self.memories(resident)
+            .into_iter()
+            .map(|memory| {
+                let mut standing = self
+                    .relationship(resident, memory.about)
+                    .map(|entries| {
+                        entries
+                            .iter()
+                            .map(|(dimension, score)| (*dimension, *score))
+                            .collect::<Vec<_>>()
+                    })
+                    .unwrap_or_default();
+                standing.sort_by_key(|(_, score)| -score.abs());
+                ClientMemorySnapshot {
+                    perception: memory.perception,
+                    about: self
+                        .resident_display_name(memory.about)
+                        .unwrap_or_else(|| String::from("someone")),
+                    salience: memory.salience,
+                    standing,
+                }
+            })
+            .collect()
+    }
+
+    /// Projects the opinions a resident has settled into, firmest first.
+    fn client_labels(&self, resident: SimId) -> Vec<ClientLabelSnapshot> {
+        let mut labels = self
+            .labels_held_by(resident)
+            .into_iter()
+            .map(|belief| ClientLabelSnapshot {
+                about: self
+                    .resident_display_name(belief.about)
+                    .unwrap_or_else(|| String::from("someone")),
+                topic: belief.topic,
+                confidence: belief.confidence,
+                trend: belief.trend,
+                evidence: belief.evidence.len(),
+            })
+            .collect::<Vec<_>>();
+        labels.sort_by_key(|label| std::cmp::Reverse(label.confidence));
+        labels
+    }
+
+    /// The authored definition a spawned resident came from.
+    #[must_use]
+    pub fn resident_definition_id(&self, resident: SimId) -> Option<DefinitionId> {
+        self.residents.get(&resident).and_then(|entity| {
+            self.world
+                .get::<Resident>(*entity)
+                .map(|resident| resident.definition_id.clone())
+        })
+    }
+
+    fn resident_display_name(&self, resident: SimId) -> Option<String> {
+        self.residents.get(&resident).and_then(|entity| {
+            self.world
+                .get::<Resident>(*entity)
+                .map(|resident| resident.display_name.clone())
+        })
     }
 
     /// Projects a resident's player task queue, head first, as presentation
@@ -407,8 +671,78 @@ impl Simulation {
                 band,
                 request_age: self.tick,
                 player_task,
+                approach: false,
             },
         );
+        true
+    }
+
+    /// Where a resident must stand to use a fixture. Normally that is the
+    /// fixture's own tile, but a tile holds one person: you cannot stand on
+    /// the neighbour to talk to her, nor on a toilet someone else is using. In
+    /// those cases the resident approaches an adjacent tile instead, chosen in
+    /// a fixed order so the choice stays deterministic.
+    fn use_approach_tile(&self, resident: SimId, target: TilePosition) -> Option<TilePosition> {
+        let free = |tile: TilePosition| {
+            self.is_walkable(tile)
+                && self
+                    .occupancy
+                    .get(&tile)
+                    .is_none_or(|occupant| *occupant == resident)
+        };
+        if free(target) {
+            return Some(target);
+        }
+        let here = self.resident_position(resident);
+        let adjacent = [
+            TilePosition {
+                x: target.x - 1,
+                ..target
+            },
+            TilePosition {
+                x: target.x + 1,
+                ..target
+            },
+            TilePosition {
+                y: target.y - 1,
+                ..target
+            },
+            TilePosition {
+                y: target.y + 1,
+                ..target
+            },
+        ];
+        // Already standing next to it is good enough; do not shuffle sideways.
+        if let Some(here) = here
+            && adjacent.contains(&here)
+        {
+            return Some(here);
+        }
+        adjacent.into_iter().find(|tile| free(*tile))
+    }
+
+    /// Walks a resident to a fixture as the approach leg of a use order. The
+    /// order stays at the head of their queue while they travel, so arriving
+    /// hands over to the use rather than finishing the task.
+    fn begin_approach_walk(
+        &mut self,
+        resident: SimId,
+        destination: TilePosition,
+        priority: i32,
+        player_task: PlayerTaskId,
+    ) -> bool {
+        if !self.begin_go_to_banded(
+            resident,
+            destination,
+            priority,
+            ActionBand::Player,
+            Some(player_task),
+        ) {
+            return false;
+        }
+        if let Some(state) = self.go_to.get_mut(&resident) {
+            state.approach = true;
+        }
         true
     }
 
@@ -529,7 +863,10 @@ impl Simulation {
         self.tick += 1;
 
         self.ingest_player_commands();
-        self.fire_due_invitations();
+        self.send_invited_neighbours_to_the_door();
+        self.sync_person_interactables();
+        self.fade_memories();
+        self.settle_beliefs();
         self.update_toilet_needs();
         self.choose_autonomous_toilet_plans();
         self.pursue_commitments();
@@ -780,20 +1117,39 @@ impl Simulation {
                         self.player_tasks.insert(head.task, PlayerTaskState::Active);
                     }
                 }
-                QueuedOrder::UseToilet {
+                QueuedOrder::UseObject {
                     object,
                     affordance,
                     priority,
                 } => {
-                    if self.begin_use_object_banded(
-                        resident,
-                        &object,
-                        &affordance,
-                        priority,
-                        ActionBand::Player,
-                        Some(head.task),
-                    ) {
-                        self.player_tasks.insert(head.task, PlayerTaskState::Queued);
+                    // A fixture is used from its own tile. Now that any
+                    // authored object is orderable, an order must walk the
+                    // resident there first, or someone in the cottage could be
+                    // served at the King's Head bar through two walls and a
+                    // lane. The order stays at the queue head while they walk.
+                    let target = self
+                        .objects
+                        .get(&object)
+                        .map(|object| object.position)
+                        .and_then(|target| self.use_approach_tile(resident, target));
+                    match target {
+                        Some(target) if self.resident_position(resident) != Some(target) => {
+                            if self.begin_approach_walk(resident, target, priority, head.task) {
+                                self.player_tasks.insert(head.task, PlayerTaskState::Active);
+                            }
+                        }
+                        _ => {
+                            if self.begin_use_object_banded(
+                                resident,
+                                &object,
+                                &affordance,
+                                priority,
+                                ActionBand::Player,
+                                Some(head.task),
+                            ) {
+                                self.player_tasks.insert(head.task, PlayerTaskState::Queued);
+                            }
+                        }
                     }
                 }
             }
@@ -825,9 +1181,10 @@ impl Simulation {
         self.remove_task_from_queue(resident, task);
     }
 
-    /// Emits each scheduled invitation exactly once, when the in-world clock
-    /// first reaches its authored delivery time.
-    fn fire_due_invitations(&mut self) {
+    /// Sends each inviting neighbour to the household's door once the clock
+    /// reaches their authored time. The invitation itself is not delivered by
+    /// the clock: they walk there and wait to be spoken to.
+    fn send_invited_neighbours_to_the_door(&mut self) {
         let now = self.time_of_day().minute_of_day();
         let due = self
             .invitations
@@ -835,31 +1192,87 @@ impl Simulation {
             .enumerate()
             .filter(|(index, invitation)| {
                 !self.fired_invitations.contains(index)
+                    && !self.calling_neighbours.contains(index)
                     && now >= invitation.invite_at.minute_of_day()
+            })
+            .map(|(index, _)| index)
+            .collect::<Vec<_>>();
+        for index in due {
+            let invitation = self.invitations[index].clone();
+            let Some(host) = self.resident_by_definition(&invitation.host) else {
+                continue;
+            };
+            self.calling_neighbours.insert(index);
+            self.begin_go_to_banded(
+                host,
+                invitation.call_at_tile,
+                0,
+                ActionBand::Autonomous,
+                None,
+            );
+        }
+    }
+
+    /// Delivers any invitation whose host has just been spoken to. This is the
+    /// only path that publishes a NeighbourInvitation, so the household hears
+    /// about the quiz because someone answered the door.
+    fn deliver_invitation_from(&mut self, host_definition: &DefinitionId) {
+        let due = self
+            .invitations
+            .iter()
+            .enumerate()
+            .filter(|(index, invitation)| {
+                !self.fired_invitations.contains(index) && invitation.host == *host_definition
             })
             .map(|(index, _)| index)
             .collect::<Vec<_>>();
         for index in due {
             self.fired_invitations.insert(index);
             let invitation = self.invitations[index].clone();
-            let venue_tile = invitation.venue_tile;
-            let event_at = invitation.event_at;
             self.emit(WorldEventKind::NeighbourInvitation {
                 host: invitation.host,
-                event_at,
+                event_at: invitation.event_at,
             });
-            self.record_invitation_commitments(venue_tile, event_at);
+            self.record_invitation_commitments(invitation.venue_tile, invitation.event_at);
         }
+    }
+
+    pub(crate) fn resident_by_definition(&self, definition: &DefinitionId) -> Option<SimId> {
+        self.residents.iter().find_map(|(sim_id, entity)| {
+            self.world
+                .get::<Resident>(*entity)
+                .filter(|resident| resident.definition_id == *definition)
+                .map(|_| *sim_id)
+        })
     }
 
     /// Turns a delivered invitation into a per-resident commitment: each
     /// household member gains a pursuit toward a distinct tile at the venue,
     /// active from the event time.
     fn record_invitation_commitments(&mut self, venue_tile: TilePosition, event_at: TimeOfDay) {
-        let residents = self.residents.keys().copied().collect::<Vec<_>>();
-        for (index, resident) in residents.into_iter().enumerate() {
+        // Only the household accepts. The neighbour who brought the invitation
+        // has their own reasons for going, which are later work.
+        let residents = self
+            .residents
+            .keys()
+            .copied()
+            .filter(|resident| !self.outsiders.contains(resident))
+            .collect::<Vec<_>>();
+        for (index, resident) in residents.iter().copied().enumerate() {
+            // Somebody who thinks poorly of another attendee stands further
+            // off than they otherwise would. One narrow choice, but it is the
+            // point at which a belief reaches behaviour rather than only the
+            // status card.
+            let keeping_distance = residents.iter().any(|other| {
+                *other != resident && self.holds_label(resident, *other, BeliefTopic::Inconsiderate)
+            });
+            let spread = if keeping_distance {
+                KEEPING_DISTANCE_TILES
+            } else {
+                0
+            };
             let offset = TilePosition {
-                x: venue_tile.x + index as i32,
+                x: venue_tile.x + index as i32 + spread,
                 ..venue_tile
             };
             let destination = if self.is_walkable(offset) {
@@ -923,13 +1336,13 @@ impl Simulation {
                     destination,
                     priority,
                 } => self.ingest_queue_go_to(task, resident, destination, priority),
-                PlayerCommand::QueueUseToilet {
+                PlayerCommand::QueueUseObject {
                     task,
                     resident,
                     object,
                     affordance,
                     priority,
-                } => self.ingest_queue_use_toilet(task, resident, object, affordance, priority),
+                } => self.ingest_queue_use_object(task, resident, object, affordance, priority),
                 PlayerCommand::CancelPlayerTask { task } => self.ingest_cancel_player_task(task),
             }
         }
@@ -979,7 +1392,7 @@ impl Simulation {
         self.emit(WorldEventKind::PlayerCommandAccepted { task });
     }
 
-    pub(crate) fn ingest_queue_use_toilet(
+    pub(crate) fn ingest_queue_use_object(
         &mut self,
         task: PlayerTaskId,
         resident: SimId,
@@ -1001,14 +1414,14 @@ impl Simulation {
             });
             return;
         }
-        // This command represents one semantic household order, rather than
-        // a generic "use any affordance" escape hatch. It must therefore use
-        // the resident's conduct-resolved toilet plan exactly.
-        let is_toilet_target = self
-            .autonomous_toilet_plans
-            .get(&resident)
-            .is_some_and(|plan| plan.object == object && plan.affordance == affordance);
-        if !is_toilet_target {
+        // Any authored affordance on any authored object is a legitimate
+        // order. A fixture is orderable precisely because it exists, so the
+        // bar and the corner seat need no special case here.
+        let target_exists = self
+            .objects
+            .get(&object)
+            .is_some_and(|target| target.affordances.iter().any(|item| item.id == affordance));
+        if !target_exists {
             self.emit(WorldEventKind::PlayerCommandRejected {
                 task,
                 reason: PlayerCommandRejection::InvalidUseTarget,
@@ -1026,7 +1439,7 @@ impl Simulation {
             .or_default()
             .push_back(QueuedPlayerTask {
                 task,
-                order: QueuedOrder::UseToilet {
+                order: QueuedOrder::UseObject {
                     object,
                     affordance,
                     priority,
@@ -1137,7 +1550,7 @@ impl Simulation {
                     destination,
                 });
             }
-            QueuedOrder::UseToilet {
+            QueuedOrder::UseObject {
                 object, affordance, ..
             } => {
                 self.emit(WorldEventKind::TaskCancelled {
@@ -1298,15 +1711,31 @@ impl Simulation {
                 self.player_tasks.insert(task, PlayerTaskState::Active);
             }
             let participant = request.resident;
-            let took_pargeter_seat =
-                self.is_pargeter_seat(&request.object) && self.time_of_day() >= PUB_OPENS_AT;
+            let seat = (self.is_pargeter_seat(&request.object)
+                && self.time_of_day() >= PUB_OPENS_AT)
+                .then(|| {
+                    self.objects
+                        .get(&request.object)
+                        .map(|object| object.position)
+                })
+                .flatten();
+            // Talking to someone is an ordinary object use, so an invitation
+            // is delivered here rather than by a clock reaching its hour.
+            let spoken_to = self
+                .person_interactables
+                .values()
+                .any(|definition| *definition == request.object)
+                .then(|| request.object.clone());
             self.emit(WorldEventKind::ObjectUseStarted {
                 resident: request.resident,
                 object: request.object,
                 affordance: request.affordance,
             });
-            if took_pargeter_seat {
-                self.record_pargeter_seat_moment(participant);
+            if let Some(seat) = seat {
+                self.record_pargeter_seat_moment(participant, seat);
+            }
+            if let Some(host) = spoken_to {
+                self.deliver_invitation_from(&host);
             }
         }
     }
@@ -1320,18 +1749,32 @@ impl Simulation {
     /// Records the distinct participant and witness perceptions of taking the
     /// corner seat, and the household knowledge it establishes. This is the
     /// first, deliberately narrow slice of the wider social-consequences model.
-    fn record_pargeter_seat_moment(&mut self, participant: SimId) {
+    fn record_pargeter_seat_moment(&mut self, participant: SimId, seat: TilePosition) {
         let witnesses = self
             .residents
             .keys()
             .copied()
-            .filter(|resident| *resident != participant && self.resident_in_pub_region(*resident))
+            .filter(|resident| {
+                *resident != participant && self.resident_is_present_at(*resident, seat)
+            })
             .collect::<Vec<_>>();
-        self.perceptions
-            .insert(participant, ClientPerception::TookPargeterSeat);
+        // The participant's own memory is about themselves; each witness holds
+        // one about him, which is what makes the entries directional.
+        let own = self.social_outcomes.took_pargeter_seat.clone();
+        self.record_moment(
+            participant,
+            participant,
+            ClientPerception::TookPargeterSeat,
+            &own,
+        );
+        let seen = self.social_outcomes.witnessed_pargeter_seat.clone();
         for witness in &witnesses {
-            self.perceptions
-                .insert(*witness, ClientPerception::WitnessedPargeterSeat);
+            self.record_moment(
+                *witness,
+                participant,
+                ClientPerception::WitnessedPargeterSeat,
+                &seen,
+            );
         }
         self.household_knowledge
             .insert(HouseholdKnowledge::PargeterSeatCustom);
@@ -1341,9 +1784,167 @@ impl Simulation {
         });
     }
 
-    fn resident_in_pub_region(&self, resident: SimId) -> bool {
+    /// Turns one observer's take on an event into an episodic memory and the
+    /// directional relationship entries it moves. The memory fades; the entries
+    /// it wrote outlast it.
+    fn record_moment(
+        &mut self,
+        observer: SimId,
+        about: SimId,
+        perception: ClientPerception,
+        outcome: &SocialOutcomeDefinition,
+    ) {
+        self.moments.insert(
+            observer,
+            Moment {
+                perception,
+                expires_tick: self.tick + u64::from(outcome.moment_ticks),
+            },
+        );
+        self.memories.entry(observer).or_default().push(Memory {
+            perception,
+            about,
+            formed_tick: self.tick,
+            salience: outcome.salience,
+        });
+        let entry = self.relationships.entry((observer, about)).or_default();
+        for change in &outcome.relationship {
+            let score = entry.entry(change.dimension).or_insert(0);
+            *score = score.saturating_add(change.delta);
+        }
+        // Seeing somebody else do it is grounds for an opinion about them.
+        // Being the one who did it is not grounds for an opinion about
+        // yourself, so a memory about oneself feeds no belief.
+        if observer != about {
+            self.record_belief_evidence(observer, about, BeliefTopic::Inconsiderate, perception);
+        }
+    }
+
+    /// Adds one incident to what an observer thinks of somebody, raising their
+    /// confidence and retaining the grounds for it.
+    pub(crate) fn record_belief_evidence(
+        &mut self,
+        observer: SimId,
+        about: SimId,
+        topic: BeliefTopic,
+        perception: ClientPerception,
+    ) {
+        let gain = self.social_outcomes.disapproval.confidence_per_evidence;
+        let tick = self.tick;
+        let belief = self
+            .beliefs
+            .entry((observer, about, topic))
+            .or_insert_with(|| Belief {
+                about,
+                topic,
+                evidence: Vec::new(),
+                confidence: 0,
+                trend: BeliefTrend::Steady,
+                labelled: false,
+            });
+        belief.evidence.push(BeliefEvidence { tick, perception });
+        belief.confidence = belief.confidence.saturating_add(gain).min(100);
+    }
+
+    /// Ebbs every belief a little, records whether it is hardening or
+    /// softening, and applies or lifts its label under the two thresholds.
+    fn settle_beliefs(&mut self) {
+        let definition = self.social_outcomes.disapproval.clone();
+        for belief in self.beliefs.values_mut() {
+            let before = belief.confidence;
+            belief.confidence = belief
+                .confidence
+                .saturating_sub(definition.confidence_decay_per_tick);
+            belief.trend = match belief.confidence.cmp(&before) {
+                std::cmp::Ordering::Greater => BeliefTrend::Hardening,
+                std::cmp::Ordering::Equal => BeliefTrend::Steady,
+                std::cmp::Ordering::Less => BeliefTrend::Softening,
+            };
+            belief.labelled = label_applies(belief.confidence, belief.labelled, &definition);
+        }
+        // A belief with nothing left behind it is no longer held at all.
+        self.beliefs
+            .retain(|_, belief| belief.confidence > 0 || belief.labelled);
+    }
+
+    /// Whether one resident currently labels another.
+    #[must_use]
+    pub fn holds_label(&self, observer: SimId, about: SimId, topic: BeliefTopic) -> bool {
+        self.beliefs
+            .get(&(observer, about, topic))
+            .is_some_and(|belief| belief.labelled)
+    }
+
+    /// The labels a resident currently applies to other people.
+    #[must_use]
+    pub fn labels_held_by(&self, observer: SimId) -> Vec<&Belief> {
+        self.beliefs
+            .iter()
+            .filter(|((holder, _, _), belief)| *holder == observer && belief.labelled)
+            .map(|(_, belief)| belief)
+            .collect()
+    }
+
+    /// Where a resident intends to stand at the event they committed to.
+    #[must_use]
+    pub fn commitment_destination(&self, resident: SimId) -> Option<TilePosition> {
+        self.commitments
+            .get(&resident)
+            .map(|commitment| commitment.destination)
+    }
+
+    /// Drains salience from every memory and drops those that have run out. A
+    /// lapsed memory leaves its relationship entries behind, so an evening can
+    /// be forgotten while the residue of it remains.
+    fn fade_memories(&mut self) {
+        let tick = self.tick;
+        // A moment is over when its window closes, whatever else is happening.
+        self.moments.retain(|_, moment| moment.expires_tick > tick);
+
+        let outcomes = &self.social_outcomes;
+        let traits = &self.traits;
+        self.memories.retain(|resident, memories| {
+            let weights = traits.get(resident).map(Vec::as_slice).unwrap_or_default();
+            memories.retain_mut(|memory| {
+                let authored = outcomes.decay_for(memory.perception).unwrap_or(1);
+                memory.salience = memory
+                    .salience
+                    .saturating_sub(weighted_decay(authored, weights));
+                memory.salience > 0
+            });
+            !memories.is_empty()
+        });
+    }
+
+    /// A resident's memories, sharpest first.
+    #[must_use]
+    pub fn memories(&self, resident: SimId) -> Vec<Memory> {
+        let mut memories = self.memories.get(&resident).cloned().unwrap_or_default();
+        memories.sort_by(|left, right| {
+            right
+                .salience
+                .cmp(&left.salience)
+                .then(right.formed_tick.cmp(&left.formed_tick))
+        });
+        memories
+    }
+
+    /// What one resident holds about another, if anything.
+    #[must_use]
+    pub fn relationship(
+        &self,
+        observer: SimId,
+        subject: SimId,
+    ) -> Option<&BTreeMap<RelationshipDimension, i16>> {
+        self.relationships.get(&(observer, subject))
+    }
+
+    /// Whether a resident shares a place with a tile, and so is close enough to
+    /// see what happens there. Co-presence is membership of the same authored
+    /// place, not proximity in coordinates.
+    fn resident_is_present_at(&self, resident: SimId, tile: TilePosition) -> bool {
         self.resident_position(resident)
-            .is_some_and(|position| position.floor == 0 && position.x >= PUB_REGION_MIN_X)
+            .is_some_and(|position| position.place == tile.place)
     }
 
     fn recover_toilet_need(&mut self, resident: SimId) {
@@ -1400,7 +2001,9 @@ impl Simulation {
             return;
         }
         if origin == state.destination {
-            if let Some(task) = state.player_task {
+            if let Some(task) = state.player_task
+                && !state.approach
+            {
                 self.finish_player_task(resident, task, PlayerTaskState::Completed);
             }
             self.emit(WorldEventKind::GoToArrived {
@@ -1468,7 +2071,9 @@ impl Simulation {
 
     fn finish_or_continue_go_to(&mut self, resident: SimId, state: GoToState) {
         if self.resident_position(resident) == Some(state.destination) {
-            if let Some(task) = state.player_task {
+            if let Some(task) = state.player_task
+                && !state.approach
+            {
                 self.finish_player_task(resident, task, PlayerTaskState::Completed);
             }
             self.emit(WorldEventKind::GoToArrived {
@@ -1501,17 +2106,7 @@ impl Simulation {
     }
 
     fn is_walkable(&self, position: TilePosition) -> bool {
-        self.map
-            .floors
-            .iter()
-            .find(|floor| floor.floor == position.floor)
-            .is_some_and(|floor| {
-                position.x >= 0
-                    && position.x < floor.width
-                    && position.y >= 0
-                    && position.y < floor.height
-                    && !floor.blocked.contains(&position)
-            })
+        map_tile_is_walkable(&self.map, position)
     }
 
     fn portal_between(&self, from: TilePosition, to: TilePosition) -> Option<&PortalDefinition> {
@@ -1523,22 +2118,22 @@ impl Simulation {
     fn neighbours(&self, position: TilePosition) -> Vec<TilePosition> {
         let mut neighbours = [
             TilePosition {
-                floor: position.floor,
+                place: position.place,
                 x: position.x - 1,
                 y: position.y,
             },
             TilePosition {
-                floor: position.floor,
+                place: position.place,
                 x: position.x + 1,
                 y: position.y,
             },
             TilePosition {
-                floor: position.floor,
+                place: position.place,
                 x: position.x,
                 y: position.y - 1,
             },
             TilePosition {
-                floor: position.floor,
+                place: position.place,
                 x: position.x,
                 y: position.y + 1,
             },
@@ -1679,7 +2274,7 @@ impl Simulation {
     }
 
     fn heuristic(&self, from: TilePosition, to: TilePosition) -> u32 {
-        from.x.abs_diff(to.x) + from.y.abs_diff(to.y) + u32::from(from.floor != to.floor)
+        from.x.abs_diff(to.x) + from.y.abs_diff(to.y) + u32::from(from.place != to.place)
     }
 }
 

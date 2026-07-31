@@ -16,7 +16,7 @@ pub(crate) struct Position(pub(crate) TilePosition);
 /// priority only; the deterministic tie-break (priority, request age, SimId)
 /// is unchanged. `Mandatory` is reserved for accident consequences and is not
 /// yet produced by any system.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Deserialize, serde::Serialize)]
 pub(crate) enum ActionBand {
     Autonomous,
     Player,
@@ -42,26 +42,26 @@ impl ActionBand {
 
 /// One durable order held in a resident's player task queue. Only the queue
 /// head is dispatched into the execution engine at a time.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Deserialize, serde::Serialize)]
 pub(crate) struct QueuedPlayerTask {
     pub(crate) task: PlayerTaskId,
     pub(crate) order: QueuedOrder,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Deserialize, serde::Serialize)]
 pub(crate) enum QueuedOrder {
     GoTo {
         destination: TilePosition,
         priority: i32,
     },
-    UseToilet {
+    UseObject {
         object: DefinitionId,
         affordance: DefinitionId,
         priority: i32,
     },
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Deserialize, serde::Serialize)]
 pub(crate) struct GoToState {
     pub(crate) destination: TilePosition,
     pub(crate) path: Vec<TilePosition>,
@@ -71,16 +71,20 @@ pub(crate) struct GoToState {
     pub(crate) band: ActionBand,
     pub(crate) request_age: u64,
     pub(crate) player_task: Option<PlayerTaskId>,
+    /// Whether this walk is the approach leg of a use order rather than the
+    /// order itself. Arriving does not finish the player task, because the
+    /// resident has only reached the fixture they were told to use.
+    pub(crate) approach: bool,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Deserialize, serde::Serialize)]
 pub(crate) struct PortalTraversal {
     pub(crate) portal: DefinitionId,
     pub(crate) destination: TilePosition,
     pub(crate) ticks_remaining: u8,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Deserialize, serde::Serialize)]
 pub(crate) struct UseRequest {
     pub(crate) resident: SimId,
     pub(crate) object: DefinitionId,
@@ -102,7 +106,7 @@ pub(crate) struct MovementClaim {
     pub(crate) request_age: u64,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Deserialize, serde::Serialize)]
 pub(crate) struct ActiveObjectUse {
     pub(crate) object: DefinitionId,
     pub(crate) affordance: DefinitionId,
@@ -112,7 +116,7 @@ pub(crate) struct ActiveObjectUse {
     pub(crate) player_task: Option<PlayerTaskId>,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Deserialize, serde::Serialize)]
 pub(crate) struct ToiletNeedState {
     pub(crate) value: u8,
     pub(crate) decay_per_tick: u8,
@@ -122,14 +126,14 @@ pub(crate) struct ToiletNeedState {
     pub(crate) urgent_at: u8,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Deserialize, serde::Serialize)]
 pub(crate) struct ToiletPlan {
     pub(crate) object: DefinitionId,
     pub(crate) affordance: DefinitionId,
     pub(crate) priority: i32,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Deserialize, serde::Serialize)]
 pub(crate) enum PlayerTaskState {
     Queued,
     Active,

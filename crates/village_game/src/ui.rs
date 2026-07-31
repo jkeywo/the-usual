@@ -2,8 +2,9 @@ use std::collections::BTreeMap;
 
 use bevy::prelude::*;
 use village_sim::{
-    ClientIntention, ClientPerception, ClientPlayerTaskState, CottageSnapshot, PlayerTaskId, SimId,
-    TimeOfDay, WorldEvent, WorldEventKind,
+    ClientIntention, ClientLabelSnapshot, ClientMemorySnapshot, ClientPerception,
+    ClientPlayerTaskState, CottageSnapshot, PlayerTaskId, RelationshipDimension, SimId, TimeOfDay,
+    WorldEvent, WorldEventKind,
 };
 
 use crate::*;
@@ -95,7 +96,7 @@ pub(crate) fn semantic_event_label(
             ))
         }
         WorldEventKind::NeighbourInvitation { event_at, .. } => Some(format!(
-            "A neighbour invited the household to the {} quiz.",
+            "The neighbour on the doorstep invites the household to the {} quiz.",
             format_clock(*event_at)
         )),
         WorldEventKind::QuizArrived { resident } => Some(format!(
@@ -116,6 +117,46 @@ pub(crate) fn semantic_event_label(
             ))
         }
         _ => None,
+    }
+}
+
+/// Projects the open interaction menu onto its fixed UI pool: position, title,
+/// and one visible button per available action.
+pub(crate) fn update_context_menu_ui(
+    menu: Res<ContextMenu>,
+    mut root: Query<(&mut Node, &mut Visibility), With<ContextMenuRoot>>,
+    mut title: Query<&mut Text, (With<ContextMenuTitle>, Without<ContextMenuSlotText>)>,
+    mut slots: Query<(&ContextMenuSlot, &mut Visibility), Without<ContextMenuRoot>>,
+    mut labels: Query<(&ContextMenuSlotText, &mut Text), Without<ContextMenuTitle>>,
+) {
+    if !menu.is_changed() {
+        return;
+    }
+    if let Ok((mut node, mut visibility)) = root.single_mut() {
+        node.left = Val::Px(menu.screen.x);
+        node.top = Val::Px(menu.screen.y);
+        *visibility = if menu.open {
+            Visibility::Visible
+        } else {
+            Visibility::Hidden
+        };
+    }
+    if let Ok(mut text) = title.single_mut() {
+        text.0 = menu.title.clone();
+    }
+    for (slot, mut visibility) in &mut slots {
+        *visibility = if menu.open && slot.index < menu.actions.len() {
+            Visibility::Visible
+        } else {
+            Visibility::Hidden
+        };
+    }
+    for (label, mut text) in &mut labels {
+        text.0 = menu
+            .actions
+            .get(label.index)
+            .map(|action| action.label.clone())
+            .unwrap_or_default();
     }
 }
 
@@ -217,18 +258,27 @@ pub(crate) fn selected_status_text(selected: Option<SimId>, snapshot: &CottageSn
 }
 
 pub(crate) fn resident_status_text(resident: &village_sim::ClientResidentSnapshot) -> String {
-    let need = resident
+    // Someone outside the household has no private block to read. The card
+    // says what the player can actually see of them rather than blanks where
+    // their insides would be.
+    let Some(private) = &resident.private else {
+        return format!(
+            "{}\nSomeone from the village.\nYou know them by sight, no more.",
+            resident.display_name
+        );
+    };
+    let need = private
         .toilet_need
         .map_or_else(|| "not applicable".to_owned(), |value| value.to_string());
-    let intention = match resident.autonomous_intention {
+    let intention = match private.autonomous_intention {
         Some(ClientIntention::Toilet) => "Use toilet",
         None => "None",
     };
-    let tasks = if resident.player_tasks.is_empty() {
+    let tasks = if private.player_tasks.is_empty() {
         "Current tasks:\n- None".to_owned()
     } else {
         let mut lines = String::from("Current tasks:");
-        for task in &resident.player_tasks {
+        for task in &private.player_tasks {
             let state = match task.state {
                 ClientPlayerTaskState::Queued => "queued",
                 ClientPlayerTaskState::Active => "active",
@@ -238,20 +288,80 @@ pub(crate) fn resident_status_text(resident: &village_sim::ClientResidentSnapsho
         }
         lines
     };
-    let perception = match resident.recent_perception {
+    let perception = match private.recent_perception {
         Some(ClientPerception::TookPargeterSeat) => "\nPerception: sat in the corner seat",
         Some(ClientPerception::WitnessedPargeterSeat) => "\nPerception: tutted at the corner seat",
         None => "",
     };
-    let commitment = if resident.attending_quiz {
+    let commitment = if private.attending_quiz {
         "\nTonight: the pub quiz"
     } else {
         ""
     };
     format!(
-        "{}\nToilet need: {need}\nIntention: {intention}\n{tasks}{perception}{commitment}",
-        resident.display_name
+        "{}\nToilet need: {need}\nIntention: {intention}\n{tasks}{perception}{commitment}{}{}",
+        resident.display_name,
+        remembered_text(&private.memories),
+        opinions_text(&private.labels)
     )
+}
+
+/// The opinions a newcomer has settled into. The trend is shown because a
+/// hardening view and a softening one look identical as a bare number, and the
+/// difference is the whole story.
+pub(crate) fn opinions_text(labels: &[ClientLabelSnapshot]) -> String {
+    if labels.is_empty() {
+        return String::new();
+    }
+    let mut text = String::from("\nThinks:");
+    for label in labels {
+        text.push_str(&format!(
+            "\n- {} is {} ({}, {}, on {} thing{})",
+            label.about,
+            label.topic.label(),
+            label.confidence,
+            label.trend.label(),
+            label.evidence,
+            if label.evidence == 1 { "" } else { "s" }
+        ));
+    }
+    text
+}
+
+/// What a resident still carries from the evening. Salience is shown because
+/// the point of it is that these fade — a memory near lapsing should look like
+/// one, not like a permanent mark against someone.
+pub(crate) fn remembered_text(memories: &[ClientMemorySnapshot]) -> String {
+    if memories.is_empty() {
+        return String::new();
+    }
+    let mut text = String::from("\nRemembers:");
+    for memory in memories {
+        let what = match memory.perception {
+            ClientPerception::TookPargeterSeat => "sitting in Mr Pargeter's seat",
+            ClientPerception::WitnessedPargeterSeat => "tutting at the corner seat",
+        };
+        text.push_str(&format!(
+            "\n- {what} ({}) — {}",
+            memory.salience,
+            standing_text(&memory.about, &memory.standing)
+        ));
+    }
+    text
+}
+
+/// The standing one person holds about another, as authored dimension names
+/// with their signed scores.
+pub(crate) fn standing_text(about: &str, standing: &[(RelationshipDimension, i16)]) -> String {
+    if standing.is_empty() {
+        return format!("nothing held about {about}");
+    }
+    let entries = standing
+        .iter()
+        .map(|(dimension, score)| format!("{} {score:+}", dimension.label()))
+        .collect::<Vec<_>>()
+        .join(", ");
+    format!("{about}: {entries}")
 }
 
 /// Makes a per-resident clothing texture once the source atlas has loaded.

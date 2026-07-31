@@ -13,7 +13,7 @@ pub enum PlayerCommand {
         destination: TilePosition,
         priority: i32,
     },
-    QueueUseToilet {
+    QueueUseObject {
         task: PlayerTaskId,
         resident: SimId,
         object: DefinitionId,
@@ -30,14 +30,14 @@ impl PlayerCommand {
     pub fn task(&self) -> PlayerTaskId {
         match self {
             Self::QueueGoTo { task, .. }
-            | Self::QueueUseToilet { task, .. }
+            | Self::QueueUseObject { task, .. }
             | Self::CancelPlayerTask { task } => *task,
         }
     }
 }
 
 /// Why a next-tick player command receipt was rejected.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Deserialize, Serialize)]
 pub enum PlayerCommandRejection {
     DuplicateTask,
     InvalidMoveTarget,
