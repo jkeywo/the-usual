@@ -150,10 +150,8 @@ pub(crate) fn interpolate_residents(
         else {
             continue;
         };
-        let from = tile_to_world(previous.position.x, previous.position.y)
-            + place_offset(previous.position.place);
-        let to = tile_to_world(current.position.x, current.position.y)
-            + place_offset(current.position.place);
+        let from = resident_sprite_position(previous.position);
+        let to = resident_sprite_position(current.position);
         let position = from.lerp(to, alpha);
         transform.translation.x = position.x;
         transform.translation.y = position.y;

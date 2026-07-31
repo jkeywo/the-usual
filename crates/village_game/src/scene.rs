@@ -1,6 +1,7 @@
 use bevy::prelude::*;
 use village_sim::{
     CottageSnapshot, DefinitionId, PlaceDefinition, PlayerTaskId, PortalKind, SimId, Simulation,
+    TilePosition,
 };
 
 use crate::camera::TouchInput;
@@ -9,6 +10,20 @@ use crate::*;
 pub(crate) const TILE_PIXELS: f32 = 32.0;
 
 pub(crate) const ACTOR_AND_FURNITURE_SCALE: f32 = 2.0;
+
+/// People are drawn from 32px atlas cells at 2x, so a sprite centred on its
+/// tile centre sits half a body too low and their feet land a tile south of
+/// where they are standing. Lifting the sprite puts the feet on the tile.
+/// Furniture is not shifted: a fixture occupies its tile squarely.
+pub(crate) const RESIDENT_SPRITE_LIFT: f32 = 16.0;
+
+/// Where a resident's sprite is drawn for a tile — the tile centre, lifted so
+/// they stand on it rather than in front of it.
+pub(crate) fn resident_sprite_position(position: TilePosition) -> Vec2 {
+    tile_to_world(position.x, position.y)
+        + place_offset(position.place)
+        + Vec2::new(0.0, RESIDENT_SPRITE_LIFT)
+}
 
 pub(crate) const CHARACTER_COLUMNS: u32 = 8;
 
@@ -194,8 +209,7 @@ pub(crate) fn setup_cottage(
 
     let character = asset_server.load("client/characters/global.png");
     for (index, resident) in snapshot.residents.iter().enumerate() {
-        let position = tile_to_world(resident.position.x, resident.position.y)
-            + place_offset(resident.position.place);
+        let position = resident_sprite_position(resident.position);
         // These are hue *rotations*, rather than colour tints. The CPU bake
         // below leaves each pixel's value and alpha intact, so the source
         // clothing's folds and highlights remain visible.

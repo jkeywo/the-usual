@@ -666,6 +666,9 @@ pub(crate) fn update_selected_resident_marker(
     };
     transform.translation = resident_transform.translation;
     transform.translation.z = 3.0;
+    // The resident's sprite is lifted so their feet meet the tile; this is a
+    // ground highlight, so it belongs back down on the tile itself.
+    transform.translation.y -= RESIDENT_SPRITE_LIFT;
     // The transform is deliberately interpolated between snapshots, and can
     // therefore still be drawn on the old storey while a resident has already
     // crossed a stair portal. The resident visual place is updated from the

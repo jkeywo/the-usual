@@ -13,8 +13,8 @@ use super::{
     SemanticEventFeed, UiAudioVariation, apply_floor_focus, bounded_zoom, cancellable_tasks,
     clamped_camera_centre, consume_order_receipt, consume_semantic_events, content_root,
     context_actions_at, deferred_receipt, followed_place, format_clock, furniture_atlas_index,
-    next_ui_pitch, place_offset, remembered_text, resident_status_text, rotate_hue,
-    selected_status_text, tile_to_world, update_selected_resident_marker,
+    next_ui_pitch, place_offset, remembered_text, resident_sprite_position, resident_status_text,
+    rotate_hue, selected_status_text, tile_to_world, update_selected_resident_marker,
 };
 use bevy::prelude::{App, GlobalTransform, Transform, Update, Visibility};
 
@@ -169,6 +169,22 @@ fn decorative_furniture_is_not_a_click_target() {
     // The sofa is placed and drawn but carries no affordances yet, so clicking
     // it must not produce an order the simulation would only reject.
     assert_eq!(context_actions_at(&snapshot, sofa.position), None);
+}
+
+#[test]
+fn a_resident_sprite_is_lifted_clear_of_the_tile_it_stands_on() {
+    let tile = TilePosition {
+        place: 0,
+        x: 4,
+        y: 6,
+    };
+    let ground = tile_to_world(tile.x, tile.y) + place_offset(tile.place);
+    let sprite = resident_sprite_position(tile);
+
+    // People are drawn from 32px cells at 2x, so a sprite centred on the tile
+    // centre puts their feet a tile south of where they are standing.
+    assert_eq!(sprite.x, ground.x);
+    assert_eq!(sprite.y, ground.y + 16.0);
 }
 
 #[test]
