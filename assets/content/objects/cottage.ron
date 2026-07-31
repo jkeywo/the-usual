@@ -4,7 +4,11 @@
 // Everything below the toilet is deliberately inert: it is placed and drawn so
 // the cottage reads as a home, but it carries no affordances and no need
 // recovers from it yet. Making this furniture live belongs with the six scalar
-// needs in milestone 3.
+// needs.
+//
+// `solid` marks the things a person stands *beside* rather than on. The
+// toilet, the corner seat, the sofa and the bed are all occupied, so they stay
+// walkable; the worktops, table, hearth, wardrobe and bar are not.
 (
     objects: [
         (
@@ -28,6 +32,7 @@
             id: "object.cottage_kitchen_sink",
             display_name: "The kitchen sink",
             object_type: "object_type.sink",
+            solid: true,
             position: (place: 0, x: 1, y: 10),
             slots: [],
             affordances: [],
@@ -36,6 +41,7 @@
             id: "object.cottage_stove",
             display_name: "The stove",
             object_type: "object_type.stove",
+            solid: true,
             position: (place: 0, x: 2, y: 10),
             slots: [],
             affordances: [],
@@ -44,6 +50,7 @@
             id: "object.cottage_table",
             display_name: "The kitchen table",
             object_type: "object_type.table",
+            solid: true,
             position: (place: 0, x: 3, y: 8),
             slots: [],
             affordances: [],
@@ -61,6 +68,7 @@
             id: "object.cottage_hearth",
             display_name: "The hearth",
             object_type: "object_type.hearth",
+            solid: true,
             position: (place: 0, x: 13, y: 9),
             slots: [],
             affordances: [],
@@ -78,6 +86,7 @@
             id: "object.cottage_wardrobe",
             display_name: "The wardrobe",
             object_type: "object_type.wardrobe",
+            solid: true,
             position: (place: 1, x: 8, y: 9),
             slots: [],
             affordances: [],
@@ -88,6 +97,7 @@
             id: "object.kings_head_bar",
             display_name: "The bar",
             object_type: "object_type.bar",
+            solid: true,
             position: (place: 2, x: 8, y: 8),
             slots: [(id: "slot.serve")],
             affordances: [

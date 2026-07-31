@@ -413,6 +413,11 @@ pub struct SmartObjectDefinition {
     pub display_name: String,
     pub object_type: DefinitionId,
     pub position: TilePosition,
+    /// Whether this fixture blocks its tile. Solid furniture is stood beside;
+    /// everything else — a toilet, a seat, a bed — is stood or sat on. It
+    /// defaults false so a fixture is only in the way when somebody says so.
+    #[serde(default)]
+    pub solid: bool,
     pub slots: Vec<ObjectSlotDefinition>,
     pub affordances: Vec<ObjectAffordanceDefinition>,
 }
@@ -562,6 +567,16 @@ pub enum ContentError {
     ObjectInsideAWall {
         object: DefinitionId,
         position: TilePosition,
+    },
+    #[error("solid fixture {object:?} at {position:?} stands in a doorway or on a stair")]
+    SolidFixtureBlocksAThreshold {
+        object: DefinitionId,
+        position: TilePosition,
+    },
+    #[error("solid fixture {object:?} is placed on {person:?}'s starting tile")]
+    SolidFixtureBlocksAPlacement {
+        object: DefinitionId,
+        person: DefinitionId,
     },
     #[error("scenario is missing a placement for person definition {0:?}")]
     MissingPlacement(DefinitionId),

@@ -49,6 +49,9 @@ pub struct Simulation {
     pub(crate) residents: BTreeMap<SimId, Entity>,
     pub(crate) map: MapAsset,
     pub(crate) objects: BTreeMap<DefinitionId, SmartObjectDefinition>,
+    /// Tiles filled by solid furniture. Held separately from `objects` because
+    /// walkability is asked on every step of every path.
+    pub(crate) solid_tiles: BTreeSet<TilePosition>,
     pub(crate) occupancy: BTreeMap<TilePosition, SimId>,
     pub(crate) portal_occupancy: BTreeMap<DefinitionId, SimId>,
     pub(crate) go_to: BTreeMap<SimId, GoToState>,
@@ -239,18 +242,48 @@ impl Simulation {
             .into_iter()
             .map(|object| (object.id.clone(), object))
             .collect::<BTreeMap<_, _>>();
+        let mut solid_tiles = BTreeSet::new();
         for object_id in &content.scenario.objects {
             let Some(object) = objects.get(object_id) else {
                 return Err(ContentError::MissingObject(object_id.clone()));
             };
-            // A resident stands on the tile of the fixture they are using, so a
-            // fixture authored inside a wall would be permanently unreachable.
+            // A fixture authored inside a wall is unreachable whether it is
+            // solid or not, so this check applies to both.
             if !map_tile_is_walkable(&content.map, object.position) {
                 return Err(ContentError::ObjectInsideAWall {
                     object: object_id.clone(),
                     position: object.position,
                 });
             }
+            if !object.solid {
+                continue;
+            }
+            // Solid furniture on a threshold or a starting tile would wall
+            // somebody in, and the symptom — a resident who simply never goes
+            // anywhere — says nothing about the cause.
+            if content
+                .map
+                .portals
+                .iter()
+                .any(|portal| portal.from == object.position || portal.to == object.position)
+            {
+                return Err(ContentError::SolidFixtureBlocksAThreshold {
+                    object: object_id.clone(),
+                    position: object.position,
+                });
+            }
+            if let Some(placement) = content
+                .scenario
+                .placements
+                .iter()
+                .find(|placement| placement.position == object.position)
+            {
+                return Err(ContentError::SolidFixtureBlocksAPlacement {
+                    object: object_id.clone(),
+                    person: placement.person.clone(),
+                });
+            }
+            solid_tiles.insert(object.position);
         }
 
         let conducts = content
@@ -288,6 +321,7 @@ impl Simulation {
             residents: BTreeMap::new(),
             map: content.map,
             objects,
+            solid_tiles,
             occupancy: BTreeMap::new(),
             portal_occupancy: BTreeMap::new(),
             go_to: BTreeMap::new(),
@@ -397,6 +431,10 @@ impl Simulation {
                     id: person.id.clone(),
                     display_name: person.display_name.clone(),
                     object_type: DefinitionId::new(PERSON_OBJECT_TYPE),
+                    // A person is never solid: live tile occupancy already
+                    // keeps two people off one tile, and marking them solid
+                    // would strand whoever was standing there.
+                    solid: false,
                     position,
                     slots: person.slots.clone(),
                     affordances: person.affordances.clone(),
@@ -586,6 +624,14 @@ impl Simulation {
             .collect::<Vec<_>>();
         labels.sort_by_key(|label| std::cmp::Reverse(label.confidence));
         labels
+    }
+
+    /// Whether a tile can be entered, taking walls and solid furniture into
+    /// account. Exposed so a client or a test can ask the same question the
+    /// navigator does rather than re-deriving it.
+    #[must_use]
+    pub fn is_walkable_tile(&self, position: TilePosition) -> bool {
+        self.is_walkable(position)
     }
 
     /// The authored definition a spawned resident came from.
@@ -2105,8 +2151,11 @@ impl Simulation {
         self.pending_events.push(event);
     }
 
+    /// Whether a tile can be entered: inside a place, not walled off, and not
+    /// filled by a solid fixture. Furniture shapes a route through a room
+    /// rather than being scenery walked over.
     fn is_walkable(&self, position: TilePosition) -> bool {
-        map_tile_is_walkable(&self.map, position)
+        map_tile_is_walkable(&self.map, position) && !self.solid_tiles.contains(&position)
     }
 
     fn portal_between(&self, from: TilePosition, to: TilePosition) -> Option<&PortalDefinition> {

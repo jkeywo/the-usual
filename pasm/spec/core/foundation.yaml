@@ -103,7 +103,18 @@ entities:
       confidence: confirmed
       title: Smart Objects and Physical Items
       summary: The Cottage fixture loads a data-defined toilet with an authored type, placement, exclusive slot, and duration-based hands affordance. Storage and item entities remain later work.
-      references: [content-registry, capability-arbitration]
+      references: [content-registry, capability-arbitration, solid-fixtures]
+    implementation:
+      status: declared
+      paths: [crates/village_sim/src/content.rs, crates/village_sim/src/sim.rs, assets/content/objects/cottage.ron]
+
+  - component: solid-fixtures
+    core:
+      status: implemented
+      confidence: confirmed
+      title: Some Things You Stand On, Some You Stand At
+      summary: A fixture is authored either as something a person occupies — a toilet, a seat, a bed — or as something solid they stand beside, like a stove, a table or the bar. Solid fixtures block movement, so a room's furniture shapes the route through it rather than being scenery walked over, and a use order approaches an adjacent tile instead of the fixture's own. Authoring it per object rather than inferring it from the type keeps the question with the person placing the furniture. Validation refuses a solid fixture on a threshold or a starting placement, either of which would wall somebody in.
+      references: [smart-objects, tile-navigation, player-command-boundary]
     implementation:
       status: declared
       paths: [crates/village_sim/src/content.rs, crates/village_sim/src/sim.rs, assets/content/objects/cottage.ron]

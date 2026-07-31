@@ -83,6 +83,7 @@ fn add_non_toilet_object(simulation: &mut Simulation) -> DefinitionId {
             id: id.clone(),
             display_name: "The sink".to_owned(),
             object_type: DefinitionId::new("object_type.sink"),
+            solid: false,
             position: TilePosition {
                 place: 0,
                 x: 4,
@@ -479,36 +480,103 @@ fn a_resident_can_travel_from_the_cottage_to_the_kings_head_bar() {
         y: 8,
     };
     // The bar is an authored object inside the King's Head, which is its own
-    // place rather than a corner of the cottage's ground floor.
-    assert!(
-        simulation
-            .cottage_snapshot()
-            .objects
-            .iter()
-            .any(
-                |object| object.id == DefinitionId::new("object.kings_head_bar")
-                    && object.position == bar
-            )
-    );
+    // place rather than a corner of the cottage's ground floor. It is solid,
+    // so it is stood at rather than stood on.
+    assert!(simulation.cottage_snapshot().objects.iter().any(|object| {
+        object.id == DefinitionId::new("object.kings_head_bar")
+            && object.position == bar
+            && object.solid
+    }));
+    let at_the_bar = TilePosition {
+        place: 2,
+        x: 7,
+        y: 8,
+    };
 
     // Getting there crosses three places and two doors, so the walk is longer
     // than the single open field it replaced.
-    assert!(simulation.begin_go_to(resident, bar));
+    assert!(simulation.begin_go_to(resident, at_the_bar));
     for _ in 0..120 {
         simulation.advance_tick();
-        if simulation.resident_position(resident) == Some(bar) {
+        if simulation.resident_position(resident) == Some(at_the_bar) {
             break;
         }
     }
-    assert_eq!(simulation.resident_position(resident), Some(bar));
+    assert_eq!(simulation.resident_position(resident), Some(at_the_bar));
     simulation.advance_tick();
     assert!(simulation.event_ledger().iter().any(|event| {
         event.kind
             == WorldEventKind::GoToArrived {
                 resident,
-                destination: bar,
+                destination: at_the_bar,
             }
     }));
+}
+
+#[test]
+fn a_solid_fixture_cannot_be_walked_through_or_stood_on() {
+    let mut simulation = load_simulation();
+    let bar = TilePosition {
+        place: 2,
+        x: 8,
+        y: 8,
+    };
+    // Walking onto solid furniture is not a route the simulation will plan.
+    assert!(!simulation.is_walkable_tile(bar));
+
+    // Ordering a drink still works: the approach lands next to the bar rather
+    // than on top of it.
+    let resident = SimId(2);
+    simulation.submit_player_command(PlayerCommand::QueueUseObject {
+        task: PlayerTaskId(8_100),
+        resident,
+        object: DefinitionId::new("object.kings_head_bar"),
+        affordance: DefinitionId::new("affordance.order_drink"),
+        priority: 0,
+    });
+    for _ in 0..160 {
+        simulation.advance_tick();
+        if simulation.object_slot_claimant(
+            &DefinitionId::new("object.kings_head_bar"),
+            &DefinitionId::new("slot.serve"),
+        ) == Some(resident)
+        {
+            break;
+        }
+    }
+    let standing = simulation
+        .resident_position(resident)
+        .expect("the resident is somewhere");
+    assert_ne!(standing, bar, "nobody stands on the bar");
+    assert_eq!(standing.place, bar.place, "but they are at it, in the pub");
+    assert_eq!(
+        (standing.x - bar.x).abs() + (standing.y - bar.y).abs(),
+        1,
+        "and adjacent to it"
+    );
+}
+
+#[test]
+fn solid_furniture_may_not_block_a_threshold() {
+    let mut content = ScenarioContent::load_cottage_arrival(content_root()).expect("fixture loads");
+    // Shove the stove into the cottage's front door.
+    let door = content
+        .map
+        .portals
+        .iter()
+        .find(|portal| portal.id == DefinitionId::new("portal.cottage_front_door"))
+        .expect("the front door is authored")
+        .from;
+    for object in &mut content.objects.objects {
+        if object.id == DefinitionId::new("object.cottage_stove") {
+            object.position = door;
+        }
+    }
+
+    assert!(matches!(
+        Simulation::from_content(content),
+        Err(ContentError::SolidFixtureBlocksAThreshold { .. })
+    ));
 }
 
 #[test]
