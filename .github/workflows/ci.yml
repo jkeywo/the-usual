@@ -26,7 +26,7 @@ concurrency:
 
 jobs:
   fleet:
-    uses: jkeywo/vellum/.github/workflows/fleet-ci.yml@186e64f724d648539c3a1f25e29307eb90e2873a
+    uses: jkeywo/vellum/.github/workflows/fleet-ci.yml@172c388bc53697c80869b4a7a6e4c47eaa868bfd
     with:
       # Bevy's audio/input need alsa/udev on ubuntu, and winit's Wayland
       # backend needs wayland/xkbcommon (wayland-sys pkg-configs

@@ -8,7 +8,7 @@ dependencies = [
   # PASM lives in the fleet's shared repository (a subdirectory of vellum),
   # pinned to a rev. Bumping the rev is part of a vellum bump PR — see
   # vellum's docs/handbook/bump-workflow.md.
-  "pasm @ git+https://github.com/jkeywo/vellum@186e64f724d648539c3a1f25e29307eb90e2873a#subdirectory=pasm",
+  "pasm @ git+https://github.com/jkeywo/vellum@172c388bc53697c80869b4a7a6e4c47eaa868bfd#subdirectory=pasm",
 ]
 
 [tool.uv]
