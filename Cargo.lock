@@ -4952,7 +4952,7 @@ checksum = "f1bddf1187be692e79c5ffeab891132dfb0f236ed36a43c7ed39f1165ee20191"
 [[package]]
 name = "vellum-digest"
 version = "0.1.0"
-source = "git+https://github.com/jkeywo/vellum?rev=186e64f724d648539c3a1f25e29307eb90e2873a#186e64f724d648539c3a1f25e29307eb90e2873a"
+source = "git+https://github.com/jkeywo/vellum?rev=08b5fdb7608fa732de44885aac8c7af9791e2052#08b5fdb7608fa732de44885aac8c7af9791e2052"
 dependencies = [
  "base64",
  "postcard",
@@ -4963,7 +4963,7 @@ dependencies = [
 [[package]]
 name = "vellum-save"
 version = "0.1.0"
-source = "git+https://github.com/jkeywo/vellum?rev=186e64f724d648539c3a1f25e29307eb90e2873a#186e64f724d648539c3a1f25e29307eb90e2873a"
+source = "git+https://github.com/jkeywo/vellum?rev=08b5fdb7608fa732de44885aac8c7af9791e2052#08b5fdb7608fa732de44885aac8c7af9791e2052"
 dependencies = [
  "ron",
  "serde",
